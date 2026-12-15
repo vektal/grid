@@ -1,0 +1,15 @@
+{
+  "name": "vektal-grid",
+  "version": "0.1.0",
+  "description": "Deterministic AEO/GEO site-readiness checker (check-the-map) + live 7-engine AI citation check (check-the-grid) with harness-native onboarding and GSC export drop-in.",
+  "author": {
+    "name": "Vektal",
+    "url": "https://vektal.systems"
+  },
+  "repository": "https://github.com/vektal/grid",
+  "license": "MIT",
+  "skills": [
+    "skills/check-the-map",
+    "skills/check-the-grid"
+  ]
+}

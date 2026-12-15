@@ -1,0 +1,12 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+dist/
+build/
+*.egg-info/
+.venv/
+.vektal-grid/
+vektal-onboarding.v1.json
+*.env
+.DS_Store

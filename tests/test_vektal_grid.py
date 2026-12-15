@@ -1,0 +1,147 @@
+"""Stdlib unittest suite for vektal-grid (deterministic, zero network required)."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+
+from vektal_grid.bridge import diff_grid_runs, estimate_local_quote, leading_zero_bits, solve_hashcash
+from vektal_grid.gsc import parse_gsc_export
+from vektal_grid.map_check import evaluate_map_from_snapshot
+from vektal_grid.onboarding import build_onboarding_bundle
+from vektal_grid.questions import STYLES, compute_tier_delta, generate_buyer_questions
+from vektal_grid.tui import render_ascii_grid
+
+SAMPLE_HTML = """<!doctype html>
+<html lang="en-AT">
+<head>
+  <title>Vektal — AI Visibility Audit</title>
+  <meta name="description" content="Machine-readable website audit and 7-engine AI citation checks." />
+  <meta property="og:title" content="Vektal" />
+  <meta property="og:site_name" content="Vektal" />
+  <link rel="canonical" href="https://vektal.systems/" />
+  <link rel="alternate" hreflang="de" href="https://vektal.systems/de/" />
+  <script type="application/ld+json">
+    {"@context":"https://schema.org","@graph":[
+      {"@type":"Organization","name":"Vektal","sameAs":["https://github.com/vektal"]},
+      {"@type":"Service","name":"The Read"},
+      {"@type":"FAQPage","mainEntity":[]}
+    ]}
+  </script>
+</head>
+<body>
+  <h1>See how AI reads and cites your website</h1>
+  <h2>What does Vektal check?</h2>
+  <p>Vektal runs 41 deterministic checks across crawlability, structured data, and live answer engines so your site is verifiable and quotable.</p>
+  <h2>How much does the Grid API cost?</h2>
+  <p>Prepaid credits settle at 100 credits per 1 EUR (1 credit = €0.01), with transparent per-call metering and zero surprise retainers.</p>
+  <p>Contact admin@vektal.systems for written answers. Pricing starts at €299 for a one-off read or €5 for prepaid Grid API credits.</p>
+  <table><tr><th>Tier</th><th>Queries</th></tr><tr><td>Read</td><td>50</td></tr></table>
+</body>
+</html>
+"""
+
+
+class TestVektalGrid(unittest.TestCase):
+    def test_map_check_all_23_pass_on_clean_fixture(self) -> None:
+        report = evaluate_map_from_snapshot(
+            url="https://vektal.systems/",
+            status=200,
+            html=SAMPLE_HTML,
+            robots_status=200,
+            robots_txt="User-agent: *\nAllow: /\n",
+            sitemap_status=200,
+            llms_status=200,
+            llms_txt="# Vektal\n- https://vektal.systems/docs/\n",
+            llms_full_status=200,
+        )
+        self.assertEqual(report["summary"]["total"], 23)
+        self.assertEqual(report["summary"]["passed"], 23)
+        self.assertEqual(report["summary"]["failed"], 0)
+
+    def test_map_check_detects_blocked_ai_crawlers(self) -> None:
+        report = evaluate_map_from_snapshot(
+            url="https://example.com/",
+            status=200,
+            html="<html><body><h1>Hi</h1></body></html>",
+            robots_status=200,
+            robots_txt="User-agent: GPTBot\nDisallow: /\nUser-agent: ClaudeBot\nDisallow: /\n",
+            sitemap_status=404,
+            llms_status=404,
+            llms_txt="",
+            llms_full_status=404,
+        )
+        self.assertIn("GPTBot", report["summary"]["blocked_ai_crawlers"])
+        self.assertIn("ClaudeBot", report["summary"]["blocked_ai_crawlers"])
+        self.assertLess(report["summary"]["passed"], 10)
+
+    def test_gsc_zip_and_csv_in_memory_parser(self) -> None:
+        csv_body = "Top queries,Clicks,Impressions,CTR,Position\nvektal login,10,50,20%,1.2\nai visibility audit tool,40,900,4.4%,6.1\nbest aeo checker,25,600,4.1%,7.0\n"
+        with tempfile.TemporaryDirectory() as td:
+            zp = Path(td) / "gsc.zip"
+            with zipfile.ZipFile(zp, "w") as zf:
+                zf.writestr("Queries.csv", csv_body)
+            res = parse_gsc_export(zp, brand_name="Vektal")
+            self.assertTrue(res["parsed_in_memory"])
+            self.assertFalse(res["raw_persisted"])
+            self.assertEqual(res["total_queries_seen"], 3)
+            self.assertEqual(res["non_branded_selected"], 2)
+            self.assertEqual(res["top_queries"][0]["query"], "ai visibility audit tool")
+
+    def test_generate_20_diverse_questions_and_tier_deltas(self) -> None:
+        qs = generate_buyer_questions(
+            brand="Vektal",
+            one_line="AI visibility audit and Grid API",
+            who_buys="ecommerce shops and SaaS teams",
+            region="AT",
+            competitors=["Peec AI", "Profound"],
+            gsc_queries=["ai visibility audit tool", "check if chatgpt cites my site"],
+            count=20,
+        )
+        self.assertEqual(len(qs), 20)
+        styles_seen = {q["style"] for q in qs}
+        self.assertEqual(styles_seen, set(STYLES))
+        self.assertEqual(compute_tier_delta(20, 50), {"target_tier": 50, "imported_kept": 20, "delta_to_generate": 30, "total_tracked": 50})
+        self.assertEqual(compute_tier_delta(20, 100)["delta_to_generate"], 80)
+        self.assertEqual(compute_tier_delta(20, 200)["delta_to_generate"], 180)
+
+    def test_onboarding_bundle_schema_and_hashcash_and_diff(self) -> None:
+        report = evaluate_map_from_snapshot(
+            url="https://vektal.systems/",
+            status=200,
+            html=SAMPLE_HTML,
+            robots_status=200,
+            robots_txt="User-agent: *\nAllow: /\n",
+            sitemap_status=200,
+            llms_status=200,
+            llms_txt="# Vektal\n- https://vektal.systems/\n",
+            llms_full_status=200,
+        )
+        bundle = build_onboarding_bundle(map_report=report, who_buys="online shops", region="AT")
+        self.assertEqual(bundle["schema"], "vektal.onboarding.v1")
+        self.assertEqual(len(bundle["questions"]), 20)
+        self.assertEqual(bundle["handoff"]["tier_deltas"]["50"]["delta_to_generate"], 30)
+
+        nonce = solve_hashcash("agent-register.10.1700000000.abc.sig", 10)
+        import hashlib
+
+        digest = hashlib.sha256(f"agent-register.10.1700000000.abc.sig:{nonce}".encode()).digest()
+        self.assertGreaterEqual(leading_zero_bits(digest), 10)
+
+        q = estimate_local_quote(5, passes=1)
+        self.assertEqual(q["credits_estimated"], 50)
+        self.assertEqual(q["eur_estimated"], 0.5)
+
+        prev = {"rows": [{"question": "Q1", "engines": {"openai": "absent", "perplexity": "cited"}}]}
+        curr = {"rows": [{"question": "Q1", "engines": {"openai": "cited", "perplexity": "absent"}}]}
+        d = diff_grid_runs(prev, curr)
+        self.assertEqual(len(d["gained"]), 1)
+        self.assertEqual(len(d["lost"]), 1)
+        grid_text = render_ascii_grid(curr["rows"], ["openai", "perplexity"])
+        self.assertIn("THE GRID", grid_text)
+
+
+if __name__ == "__main__":
+    unittest.main()

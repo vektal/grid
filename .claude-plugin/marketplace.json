@@ -1,0 +1,14 @@
+{
+  "name": "vektal-grid-marketplace",
+  "owner": {
+    "name": "Vektal",
+    "url": "https://vektal.systems"
+  },
+  "plugins": [
+    {
+      "name": "vektal-grid",
+      "source": "./",
+      "description": "First put your business on the map (check-the-map: 23 deterministic AEO/GEO checks + GSC export drop-in + 20 buyer questions). Now see where you sit on the Grid (check-the-grid: live 7-engine AI citations)."
+    }
+  ]
+}

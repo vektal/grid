@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "vektal-grid"
+version = "0.1.0"
+description = "Deterministic AEO/GEO site-readiness checker (check-the-map) and live 7-engine AI citation CLI/skill (check-the-grid) by Vektal."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.10"
+authors = [{ name = "Vektal", email = "admin@vektal.systems" }]
+keywords = ["aeo", "geo", "seo", "ai-search", "llms-txt", "mcp", "agent-skills", "vektal"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://vektal.systems"
+Documentation = "https://docs.vektal.systems"
+Repository = "https://github.com/vektal/grid"
+
+[project.scripts]
+vektal-grid = "vektal_grid.cli:main"
+check-the-map = "vektal_grid.cli:main_map"
+check-the-grid = "vektal_grid.cli:main_grid"
+
+[tool.setuptools.packages.find]
+include = ["vektal_grid*"]

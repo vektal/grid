@@ -1,0 +1,323 @@
+"""CLI entrypoints: vektal-grid, check-the-map, check-the-grid."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import DEFAULT_API_BASE, GRID_MATRIX_SCHEMA, __version__
+from .bridge import (
+    GridAPIError,
+    ask_grid,
+    diff_grid_runs,
+    get_balance,
+    load_api_key,
+    quote_run,
+    register_browserless,
+)
+from .gsc import GSC_EXPORT_GUIDE, parse_gsc_export
+from .map_check import run_map_check
+from .onboarding import (
+    build_onboarding_bundle,
+    load_onboarding_bundle,
+    run_interactive_onboarding,
+    save_onboarding_bundle,
+)
+from .questions import compute_tier_delta
+from .tui import banner, render_ascii_grid, render_map_summary, render_questions, section
+
+
+def _cmd_map(args: argparse.Namespace) -> int:
+    report = run_map_check(args.url)
+    gsc_summary = None
+    if args.gsc_export:
+        gsc_summary = parse_gsc_export(args.gsc_export, brand_name=args.name or report["derived"]["name"])
+    comps = [c.strip() for c in (args.competitors or "").split(",") if c.strip()]
+    bundle = build_onboarding_bundle(
+        map_report=report,
+        name=args.name or "",
+        one_line=args.one_line or "",
+        language=args.lang or "",
+        region=args.region or "",
+        who_buys=args.who_buys or "",
+        competitors=comps,
+        gsc_summary=gsc_summary,
+        question_count=args.questions,
+    )
+    if args.save_onboarding:
+        save_onboarding_bundle(bundle, args.save_onboarding)
+    if args.json:
+        print(json.dumps({"map_report": report, "onboarding": bundle}, indent=2, ensure_ascii=False))
+        return 0
+    print(render_map_summary(report))
+    print(render_questions(bundle["questions"]))
+    if args.save_onboarding:
+        print(f"\nSaved portable onboarding bundle -> {args.save_onboarding}")
+    return 0
+
+
+def _cmd_onboard(args: argparse.Namespace) -> int:
+    report, bundle = run_interactive_onboarding(args.url or "")
+    out = args.out or "vektal-onboarding.v1.json"
+    save_onboarding_bundle(bundle, out)
+    print(render_map_summary(report))
+    print(render_questions(bundle["questions"]))
+    print(f"\nSaved portable onboarding bundle -> {out}")
+    return 0
+
+
+def _cmd_register(args: argparse.Namespace) -> int:
+    try:
+        reg = register_browserless(api_base=args.api_base)
+    except GridAPIError as e:
+        print(f"Registration failed: {e}", file=sys.stderr)
+        return 1
+    if args.json:
+        redacted = {**reg, "api_key": (reg.get("api_key", "")[:12] + "...") if reg.get("api_key") else ""}
+        print(json.dumps(redacted, indent=2))
+        return 0
+    print(banner("AGENT REGISTERED", "Saved scoped key to ~/.vektal/credentials.json (chmod 600)"))
+    if reg.get("claim_url"):
+        print(f"  Claim URL : {reg['claim_url']}")
+    print("  Next step : check-the-grid quote --onboarding vektal-onboarding.v1.json")
+    return 0
+
+
+def _cmd_quote(args: argparse.Namespace) -> int:
+    qs: list[str] = []
+    if args.onboarding:
+        bundle = load_onboarding_bundle(args.onboarding)
+        qs = [q["question"] for q in bundle.get("questions", [])[: args.questions]]
+    elif args.question:
+        qs = [args.question]
+    else:
+        qs = [f"q_{i}" for i in range(args.questions)]
+    q = quote_run(questions=qs, passes=args.passes, api_key=load_api_key(), api_base=args.api_base)
+    if args.json:
+        print(json.dumps(q, indent=2))
+        return 0
+    print(banner("DRY-RUN QUOTE (0 CREDITS)", f"{len(qs)} question(s) · {args.passes} pass(es)"))
+    print(f"  Estimated credits : {q.get('credits_estimated', q.get('credits', '?'))}")
+    if "eur_estimated" in q:
+        print(f"  Estimated EUR     : €{q['eur_estimated']:.2f}  (100 credits = €1)")
+    return 0
+
+
+def _cmd_balance(args: argparse.Namespace) -> int:
+    key = load_api_key()
+    if not key:
+        print("No VEKTAL_API_KEY found. Run `check-the-grid register` first.", file=sys.stderr)
+        return 1
+    data = get_balance(key, api_base=args.api_base)
+    print(json.dumps(data, indent=2))
+    return 0
+
+
+def _cmd_grid(args: argparse.Namespace) -> int:
+    key = load_api_key()
+    if not key:
+        print("No VEKTAL_API_KEY found. Run `check-the-grid register` first (2s, zero browser).", file=sys.stderr)
+        return 1
+    brand = args.brand or ""
+    competitors: list[str] = []
+    questions: list[str] = []
+    if args.onboarding:
+        bundle = load_onboarding_bundle(args.onboarding)
+        brand = brand or bundle.get("shop", {}).get("name", "")
+        competitors = bundle.get("shop", {}).get("competitors", [])
+        questions = [q["question"] for q in bundle.get("questions", [])[: args.questions]]
+    elif args.question:
+        questions = [args.question]
+    else:
+        print("Provide --onboarding <file> or --question '<text>'.", file=sys.stderr)
+        return 2
+
+    rows = []
+    engines_seen: list[str] = []
+    total_credits = 0
+    remaining = None
+    for q in questions:
+        try:
+            res = ask_grid(
+                question=q,
+                brand=brand,
+                competitors=competitors,
+                passes=args.passes,
+                api_key=key,
+                api_base=args.api_base,
+            )
+        except GridAPIError as e:
+            if e.status == 402:
+                print(section("TOP-UP REQUIRED (HTTP 402 · INSUFFICIENT CREDITS)"))
+                print(f"  {e.message}")
+                if e.topup_url:
+                    print(f"  2-click Stripe top-up: {e.topup_url}")
+                print("  Once topped up, re-run the exact same command (Idempotency-Key prevents double-billing).")
+                return 2
+            print(f"Grid API error: {e}", file=sys.stderr)
+            return 1
+
+        eng_map: dict[str, str] = {}
+        for item in res.get("answers", res.get("routes", [])):
+            eng = str(item.get("engine") or item.get("route") or "unknown")
+            if eng not in engines_seen:
+                engines_seen.append(eng)
+            if item.get("cited"):
+                eng_map[eng] = "cited"
+            elif item.get("mentioned"):
+                eng_map[eng] = "mentioned"
+            else:
+                eng_map[eng] = "absent"
+        rows.append({"question": q, "engines": eng_map})
+        try:
+            total_credits += int(res.get("credits_used") or res.get("total_credits_billed") or 0)
+        except (TypeError, ValueError):
+            pass
+        if "credits_remaining" in res:
+            remaining = res["credits_remaining"]
+
+    snapshot = {
+        "schema": GRID_MATRIX_SCHEMA,
+        "measured_at": datetime.now(timezone.utc).isoformat(),
+        "brand": brand,
+        "engines": engines_seen,
+        "rows": rows,
+        "credits_used": total_credits,
+        "credits_remaining": remaining,
+    }
+    if args.save_state:
+        p = Path(args.save_state)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(snapshot, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    if args.json:
+        print(json.dumps(snapshot, indent=2, ensure_ascii=False))
+        return 0
+    print(render_ascii_grid(rows, engines_seen or ["openai", "perplexity", "gemini", "claude", "google"]))
+    print(f"\n  credits_used={total_credits}  credits_remaining={remaining if remaining is not None else '?'}")
+    return 0
+
+
+def _cmd_diff(args: argparse.Namespace) -> int:
+    prev = json.loads(Path(args.prev).read_text(encoding="utf-8"))
+    curr = json.loads(Path(args.curr).read_text(encoding="utf-8"))
+    d = diff_grid_runs(prev, curr)
+    if args.json:
+        print(json.dumps(d, indent=2))
+        return 0
+    print(banner("GRID DIFF", f"+{len(d['gained'])} gained · -{len(d['lost'])} lost · ={d['unchanged']} unchanged"))
+    for g in d["gained"]:
+        print(f"  + [{g['engine']}] {g['question']} ({g['from']} -> {g['to']})")
+    for l in d["lost"]:
+        print(f"  - [{l['engine']}] {l['question']} ({l['from']} -> {l['to']})")
+    return 0
+
+
+def _cmd_import_preview(args: argparse.Namespace) -> int:
+    bundle = load_onboarding_bundle(args.onboarding)
+    imported = len(bundle.get("questions", []))
+    delta = compute_tier_delta(imported, args.tier)
+    if args.json:
+        print(json.dumps(delta, indent=2))
+        return 0
+    print(banner("VEKTAL ACCOUNT IMPORT PREVIEW", f"Target tier: {delta['target_tier']} buyer questions"))
+    print(f"  Imported from local skill : {delta['imported_kept']} (kept 100%)")
+    print(f"  Delta generated by Vektal : +{delta['delta_to_generate']}")
+    print(f"  Total tracked in account  : {delta['total_tracked']}")
+    print(f"  Import URL                : {bundle.get('handoff', {}).get('console_import_url')}")
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="vektal-grid", description="Vektal Map Check + Grid API CLI")
+    p.add_argument("--version", action="version", version=f"vektal-grid {__version__}")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    pm = sub.add_parser("map", help="Run deterministic 23-check Map Check + 20 buyer questions (local, €0)")
+    pm.add_argument("url")
+    pm.add_argument("--name", default="")
+    pm.add_argument("--one-line", default="")
+    pm.add_argument("--lang", default="")
+    pm.add_argument("--region", default="")
+    pm.add_argument("--who-buys", default="")
+    pm.add_argument("--competitors", default="")
+    pm.add_argument("--gsc-export", default="", help="Optional GSC .zip or Queries.csv (parsed in memory)")
+    pm.add_argument("--questions", type=int, default=20)
+    pm.add_argument("--save-onboarding", default="")
+    pm.add_argument("--json", action="store_true")
+    pm.set_defaults(func=_cmd_map)
+
+    po = sub.add_parser("onboard", help="Interactive Vektal-branded mini-onboarding + GSC prompt")
+    po.add_argument("url", nargs="?", default="")
+    po.add_argument("--out", default="vektal-onboarding.v1.json")
+    po.set_defaults(func=_cmd_onboard)
+
+    sub.add_parser("gsc-guide", help="Print 3-step Google Search Console export guide").set_defaults(
+        func=lambda _: (print(GSC_EXPORT_GUIDE), 0)[1]
+    )
+
+    pr = sub.add_parser("register", help="Zero-browser agent registration via Hashcash PoW")
+    pr.add_argument("--api-base", default=DEFAULT_API_BASE)
+    pr.add_argument("--json", action="store_true")
+    pr.set_defaults(func=_cmd_register)
+
+    pq = sub.add_parser("quote", help="Free dry-run credit quote before calling the Grid")
+    pq.add_argument("--onboarding", default="")
+    pq.add_argument("--question", default="")
+    pq.add_argument("--questions", type=int, default=5)
+    pq.add_argument("--passes", type=int, default=1)
+    pq.add_argument("--api-base", default=DEFAULT_API_BASE)
+    pq.add_argument("--json", action="store_true")
+    pq.set_defaults(func=_cmd_quote)
+
+    pb = sub.add_parser("balance", help="Check credit balance")
+    pb.add_argument("--api-base", default=DEFAULT_API_BASE)
+    pb.set_defaults(func=_cmd_balance)
+
+    pg = sub.add_parser("grid", help="Run live multi-engine Grid Check + ASCII Grid")
+    pg.add_argument("--onboarding", default="")
+    pg.add_argument("--question", default="")
+    pg.add_argument("--brand", default="")
+    pg.add_argument("--questions", type=int, default=5)
+    pg.add_argument("--passes", type=int, default=1)
+    pg.add_argument("--save-state", default="")
+    pg.add_argument("--api-base", default=DEFAULT_API_BASE)
+    pg.add_argument("--json", action="store_true")
+    pg.set_defaults(func=_cmd_grid)
+
+    pd = sub.add_parser("diff", help="Diff two saved grid_matrix.v1 run files")
+    pd.add_argument("prev")
+    pd.add_argument("curr")
+    pd.add_argument("--json", action="store_true")
+    pd.set_defaults(func=_cmd_diff)
+
+    pi = sub.add_parser("import-preview", help="Preview 20 -> 50/100/200 delta import into Vektal")
+    pi.add_argument("--onboarding", required=True)
+    pi.add_argument("--tier", type=int, choices=(50, 100, 200), default=50)
+    pi.add_argument("--json", action="store_true")
+    pi.set_defaults(func=_cmd_import_preview)
+
+    return p
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+def main_map(argv: list[str] | None = None) -> int:
+    return main(["map", *(sys.argv[1:] if argv is None else argv)])
+
+
+def main_grid(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    if args and args[0] in ("register", "quote", "balance", "diff", "import-preview", "onboard", "gsc-guide", "map"):
+        return main(args)
+    return main(["grid", *args])
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
