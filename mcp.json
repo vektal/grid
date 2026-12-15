@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "vektal-grid": {
+      "url": "https://api.vektal.systems/mcp",
+      "transport": "streamable-http",
+      "headers": {
+        "Authorization": "Bearer ${VEKTAL_API_KEY}"
+      }
+    }
+  }
+}

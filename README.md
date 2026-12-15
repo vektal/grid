@@ -43,17 +43,18 @@ pip install -e .
 
 ---
 
-## Install as an Agent Skill
+## Install in Any Coding Harness or Agent Runtime
 
-- **Pi (`pi`):**
-  ```bash
-  ln -s "$(pwd)/skills/check-the-map" ~/.pi/skills/check-the-map
-  ln -s "$(pwd)/skills/check-the-grid" ~/.pi/skills/check-the-grid
-  ```
-- **Claude Code:**
-  Includes `.claude-plugin/plugin.json` and `.claude-plugin/marketplace.json` pointing to both `skills/check-the-map` and `skills/check-the-grid`.
-- **Codex / Gemini / ChatGPT / Grokbot:**
-  Point your agent at `skills/check-the-map/SKILL.md` and `skills/check-the-grid/SKILL.md` — every command is pure Python stdlib.
+Works with **OpenClaw / Clawdbot**, **Claude Code**, **Pi**, **Hermes**, **Cursor**, **Windsurf**, **Cline / Roo Code**, **OpenCode**, **Antigravity**, **Codex**, **Gemini CLI**, **ChatGPT**, **Grokbot**, and any **MCP** client:
+
+| Harness / Runtime | One-command install |
+|---|---|
+| **Universal (`skills.sh` / Agent Skills standard)** | `npx skills add vektal/grid` |
+| **OpenClaw / Clawdbot** | `git clone https://github.com/vektal/grid.git ~/.openclaw/skills/vektal-grid` *(both `SKILL.md` files carry `metadata.openclaw`)* |
+| **Claude Code** | Install via `.claude-plugin/marketplace.json` / `.claude-plugin/plugin.json` |
+| **Pi (`pi`) / Hermes / Antigravity** | `ln -s "$(pwd)/skills/check-the-map" ~/.pi/skills/check-the-map && ln -s "$(pwd)/skills/check-the-grid" ~/.pi/skills/check-the-grid` |
+| **Cursor / Windsurf / Cline / OpenCode** | Copy `.cursor/rules/vektal-grid.mdc` + `AGENTS.md` (or add `mcp.json` for hosted `https://api.vektal.systems/mcp`) |
+| **Hosted MCP (any client)** | Point your MCP config at `https://api.vektal.systems/mcp` (see `mcp.json`) |
 
 ---
 

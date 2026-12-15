@@ -1,6 +1,8 @@
 ---
 name: check-the-grid
 description: Run live multi-engine AI citation checks ("Grid Checks") against ChatGPT, Perplexity, Gemini, Claude, and Google AI via Vektal's Grid API (REST/MCP/CLI), render the terminal ASCII Grid, diff results over time (--save-state / --diff), and handle browserless agent registration, dry-run cost quotes, idempotent retries, and 2-click Stripe top-ups. Use when asked to "check the grid", "see if ChatGPT cites us", "check AI visibility live", "quote a grid check", or "diff our AI citations".
+homepage: https://github.com/vektal/grid
+metadata: {"openclaw":{"emoji":"📡","requires":{"bins":["python3"]},"homepage":"https://github.com/vektal/grid"}}
 ---
 
 # check-the-grid — Live 7-Engine AI Citation Check (REST · MCP · CLI)

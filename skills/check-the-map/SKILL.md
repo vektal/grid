@@ -1,6 +1,8 @@
 ---
 name: check-the-map
 description: Run a deterministic 23-check AEO/GEO site-readiness audit ("Map Check"), walk the user through a 60-second mini-onboarding with optional local Google Search Console export drop-in, generate 20 diverse buyer questions across 6 intent styles, and prepare a portable vektal-onboarding.v1.json handoff for Vektal's live 7-engine Grid API. Use when asked to "check my site for AI search", "audit AEO/GEO", "check the map", "check robots.txt for AI crawlers", "validate llms.txt", or "generate AI buyer questions".
+homepage: https://github.com/vektal/grid
+metadata: {"openclaw":{"emoji":"🗺️","requires":{"bins":["python3"]},"homepage":"https://github.com/vektal/grid"}}
 ---
 
 # check-the-map — Deterministic AEO/GEO Site Readiness & Mini-Onboarding

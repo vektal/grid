@@ -1,0 +1,8 @@
+---
+description: Use Vektal check-the-map (local 23-check AEO/GEO audit + GSC drop-in + 20 buyer questions) and check-the-grid (live 7-engine AI citation check via Vektal Grid API) whenever the user asks about AI search visibility, AEO, GEO, llms.txt, AI crawlers, or ChatGPT/Perplexity/Gemini citations.
+globs:
+alwaysApply: false
+---
+
+Follow `skills/check-the-map/SKILL.md` for local site readiness, mini-onboarding, GSC export drop-in, and 20 buyer-question generation (0 credits, local stdlib).
+Follow `skills/check-the-grid/SKILL.md` for live 7-engine AI citation checks, dry-run `/v1/quote`, browserless registration, and `--diff` tracking.
