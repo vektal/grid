@@ -1,4 +1,4 @@
-"""CLI entrypoints: vektal-grid, check-the-map, check-the-grid."""
+"""CLI entrypoints: vektal-grid (map, bullseye, quote, grid, diff, register)."""
 
 from __future__ import annotations
 
@@ -8,13 +8,14 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import DEFAULT_API_BASE, GRID_MATRIX_SCHEMA, __version__
+from . import BULLSEYE_SCHEMA, DEFAULT_API_BASE, GRID_MATRIX_SCHEMA, __version__
 from .bridge import (
     GridAPIError,
     ask_grid,
     diff_grid_runs,
     get_balance,
     load_api_key,
+    mask_api_key,
     quote_run,
     register_browserless,
 )
@@ -38,8 +39,38 @@ from .questions import compute_tier_delta
 from .tui import banner, render_ascii_grid, render_map_summary, render_questions, section
 
 
+def _load_bullseye_questions(path: str) -> tuple[list[str], dict]:
+    """Load exact authored questions from a Bullseye .md or vektal.bullseye.v1 JSON file."""
+    p = Path(path)
+    if not p.is_file():
+        raise ValueError(f"bullseye file not found: {p}")
+    raw = p.read_text(encoding="utf-8")
+    if p.suffix.lower() == ".json" or raw.lstrip().startswith("{"):
+        data = json.loads(raw)
+        if not isinstance(data, dict):
+            raise ValueError("bullseye JSON must be an object")
+        schema = data.get("schema")
+        if schema and schema != BULLSEYE_SCHEMA:
+            raise ValueError(f"unsupported bullseye schema: {schema!r}")
+    else:
+        data = parse_bullseye_markdown(raw)
+    questions = [
+        str(q.get("question") or "").strip()
+        for q in (data.get("questions") or [])
+        if isinstance(q, dict)
+    ]
+    questions = [q for q in questions if q]
+    if not questions:
+        raise ValueError("no authored questions found in bullseye file (fill the skeleton first)")
+    return questions, data
+
+
 def _cmd_map(args: argparse.Namespace) -> int:
-    report = run_map_check(args.url)
+    try:
+        report = run_map_check(args.url, allow_private=bool(getattr(args, "allow_private", False)))
+    except ValueError as exc:
+        print(f"map: {exc}", file=sys.stderr)
+        return 2
     gsc_summary = None
     if args.gsc_export:
         gsc_summary = parse_gsc_export(args.gsc_export, brand_name=args.name or report["derived"]["name"])
@@ -82,31 +113,51 @@ def _cmd_register(args: argparse.Namespace) -> int:
     except GridAPIError as e:
         print(f"Registration failed: {e}", file=sys.stderr)
         return 1
+    key = str(reg.get("api_key") or "")
     if args.json:
-        redacted = {**reg, "api_key": (reg.get("api_key", "")[:12] + "...") if reg.get("api_key") else ""}
+        redacted = {**reg, "api_key": mask_api_key(key)}
         print(json.dumps(redacted, indent=2))
         return 0
     print(banner("AGENT REGISTERED", "Saved scoped key to ~/.vektal/credentials.json (chmod 600)"))
+    if key:
+        print(f"  API key   : {mask_api_key(key)}")
     if reg.get("claim_url"):
         print(f"  Claim URL : {reg['claim_url']}")
-    print("  Next step : vektal-grid quote --onboarding vektal-onboarding.v1.json")
+    print("  Next steps:")
+    print("    1. vektal-grid map https://your-site.com")
+    print('    2. vektal-grid bullseye --brand "<Brand>" --count 50 --skeleton')
+    print("    3. vektal-grid quote --questions 50")
     return 0
 
 
 def _cmd_quote(args: argparse.Namespace) -> int:
     qs: list[str] = []
-    if args.onboarding:
-        bundle = load_onboarding_bundle(args.onboarding)
-        qs = [q["question"] for q in bundle.get("questions", [])[: args.questions]]
-    elif args.question:
-        qs = [args.question]
-    else:
-        qs = [f"q_{i}" for i in range(args.questions)]
-    q = quote_run(questions=qs, passes=args.passes, api_key=load_api_key(), api_base=args.api_base)
+    try:
+        if args.bullseye:
+            authored, _ = _load_bullseye_questions(args.bullseye)
+            qs = authored[: args.questions] if args.questions else authored
+        elif args.onboarding:
+            bundle = load_onboarding_bundle(args.onboarding)
+            limit = args.questions or 5
+            qs = [q["question"] for q in bundle.get("questions", [])[:limit]]
+        elif args.question:
+            qs = [args.question]
+        else:
+            qs = [f"q_{i}" for i in range(args.questions or 50)]
+        q = quote_run(
+            questions=qs,
+            passes=args.passes,
+            api_key=load_api_key(),
+            api_base=args.api_base,
+            mode=args.mode,
+        )
+    except ValueError as exc:
+        print(f"quote: {exc}", file=sys.stderr)
+        return 2
     if args.json:
         print(json.dumps(q, indent=2))
         return 0
-    print(banner("DRY-RUN QUOTE (0 CREDITS)", f"{len(qs)} question(s) · {args.passes} pass(es)"))
+    print(banner("DRY-RUN QUOTE (0 CREDITS)", f"{len(qs)} question(s) · {args.passes} pass(es) · mode {args.mode}"))
     print(f"  Estimated credits : {q.get('credits_estimated', q.get('credits', '?'))}")
     if "eur_estimated" in q:
         print(f"  Estimated EUR     : €{q['eur_estimated']:.2f}  (1,000 credits = €1)")
@@ -131,15 +182,25 @@ def _cmd_grid(args: argparse.Namespace) -> int:
     brand = args.brand or ""
     competitors: list[str] = []
     questions: list[str] = []
-    if args.onboarding:
+    if args.bullseye:
+        try:
+            authored, authored_data = _load_bullseye_questions(args.bullseye)
+        except ValueError as exc:
+            print(f"grid: {exc}", file=sys.stderr)
+            return 2
+        brand = brand or str(authored_data.get("brand") or "")
+        competitors = competitors or list(authored_data.get("competitors") or [])
+        questions = authored[: args.questions] if args.questions else authored
+    elif args.onboarding:
         bundle = load_onboarding_bundle(args.onboarding)
         brand = brand or bundle.get("shop", {}).get("name", "")
         competitors = bundle.get("shop", {}).get("competitors", [])
-        questions = [q["question"] for q in bundle.get("questions", [])[: args.questions]]
+        limit = args.questions or 5
+        questions = [q["question"] for q in bundle.get("questions", [])[:limit]]
     elif args.question:
         questions = [args.question]
     else:
-        print("Provide --onboarding <file> or --question '<text>'.", file=sys.stderr)
+        print("Provide --bullseye <file>, --onboarding <file> or --question '<text>'.", file=sys.stderr)
         return 2
 
     rows = []
@@ -357,6 +418,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     pm = sub.add_parser("map", help="Run deterministic 23-check Map Check (local, €0)")
     pm.add_argument("url")
+    pm.add_argument("--allow-private", action="store_true", help="Allow local/private hosts (local dev & tests only)")
     pm.add_argument("--name", default="")
     pm.add_argument("--one-line", default="")
     pm.add_argument("--lang", default="")
@@ -385,9 +447,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     pq = sub.add_parser("quote", help="Free dry-run credit quote before calling the Grid")
     pq.add_argument("--onboarding", default="")
+    pq.add_argument("--bullseye", default="", help="Bullseye .md or vektal.bullseye.v1 .json authored question set")
     pq.add_argument("--question", default="")
-    pq.add_argument("--questions", type=int, default=5)
+    pq.add_argument("--questions", type=int, default=None, help="Question count (default 50, or exact bullseye count)")
     pq.add_argument("--passes", type=int, default=1)
+    pq.add_argument("--mode", choices=("bundle", "cached", "standard", "frontier"), default="bundle",
+                    help="bundle=80cr (default live 5-engine bundle), cached=2cr, standard=10cr, frontier=25cr")
     pq.add_argument("--api-base", default=DEFAULT_API_BASE)
     pq.add_argument("--json", action="store_true")
     pq.set_defaults(func=_cmd_quote)
@@ -398,9 +463,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     pg = sub.add_parser("grid", help="Run live multi-engine Grid Check + ASCII Grid")
     pg.add_argument("--onboarding", default="")
+    pg.add_argument("--bullseye", default="", help="Bullseye .md or vektal.bullseye.v1 .json authored question set")
     pg.add_argument("--question", default="")
     pg.add_argument("--brand", default="")
-    pg.add_argument("--questions", type=int, default=5)
+    pg.add_argument("--questions", type=int, default=None)
     pg.add_argument("--passes", type=int, default=1)
     pg.add_argument("--save-state", default="")
     pg.add_argument("--api-base", default=DEFAULT_API_BASE)

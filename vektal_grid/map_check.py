@@ -13,9 +13,9 @@ from datetime import datetime, timezone
 from html.parser import HTMLParser
 from typing import Any
 
-from . import MAP_REPORT_SCHEMA
+from . import MAP_REPORT_SCHEMA, __version__
 
-UA = "vektal-grid/0.1 (+https://vektal.systems)"
+UA = f"vektal-grid/{__version__} (+https://vektal.systems)"
 TIMEOUT = 10
 MAX_BYTES = 2 * 1024 * 1024
 
@@ -119,16 +119,37 @@ class _PageParser(HTMLParser):
             self._buf = []
 
 
-def _assert_public_host(url: str) -> str:
+def _assert_public_host(url: str, allow_private: bool = False) -> str:
+    """SSRF guard: only http/https and only public hosts unless allow_private=True."""
     parsed = urllib.parse.urlparse(url)
     if parsed.scheme not in ("http", "https") or not parsed.hostname:
         raise ValueError(f"Invalid public URL: {url}")
-    infos = socket.getaddrinfo(parsed.hostname, None)
+    host = parsed.hostname.strip().lower().rstrip(".")
+    if not host:
+        raise ValueError(f"Invalid public URL: {url}")
+    if host == "localhost" and not allow_private:
+        raise ValueError(f"Refusing non-public host {host}")
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except socket.gaierror as e:
+        raise ValueError(f"Could not resolve host {host}: {e}") from e
     for info in infos:
-        ip = ipaddress.ip_address(info[4][0])
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
-            raise ValueError(f"Refusing non-public host {parsed.hostname} ({ip})")
-    return parsed.hostname
+        try:
+            ip = ipaddress.ip_address(str(info[4][0]).split("%", 1)[0])
+        except ValueError as e:
+            raise ValueError(f"Refusing host {host}: unparseable address") from e
+        if allow_private:
+            continue
+        if (
+            ip.is_private
+            or ip.is_loopback
+            or ip.is_link_local
+            or ip.is_reserved
+            or ip.is_multicast
+            or ip.is_unspecified
+        ):
+            raise ValueError(f"Refusing non-public host {host} ({ip})")
+    return host
 
 
 def _fetch(url: str) -> tuple[int, str, dict[str, str]]:
@@ -286,19 +307,29 @@ def evaluate_map_from_snapshot(
     }
 
 
-def run_map_check(url: str) -> dict:
+def run_map_check(url: str, allow_private: bool = False) -> dict:
     """Fetch public site resources safely and run the deterministic 23-check Map Check."""
-    if not url.startswith(("http://", "https://")):
-        url = "https://" + url
-    _assert_public_host(url)
+    raw = (url or "").strip()
+    if "://" in raw:
+        scheme = raw.split("://", 1)[0].lower()
+        if scheme not in ("http", "https"):
+            raise ValueError(f"Refusing unsupported URL scheme: {scheme}://")
+    else:
+        raw = "https://" + raw
+    _assert_public_host(raw, allow_private=allow_private)
+    url = raw
     parsed = urllib.parse.urlparse(url)
     origin = f"{parsed.scheme}://{parsed.netloc}"
 
-    status, html, _ = _fetch(url)
-    robots_status, robots_txt, _ = _fetch(f"{origin}/robots.txt")
-    sitemap_status, _, _ = _fetch(f"{origin}/sitemap.xml")
-    llms_status, llms_txt, _ = _fetch(f"{origin}/llms.txt")
-    llms_full_status, _, _ = _fetch(f"{origin}/llms-full.txt")
+    def fetch_checked(target: str) -> tuple[int, str, dict[str, str]]:
+        _assert_public_host(target, allow_private=allow_private)
+        return _fetch(target)
+
+    status, html, _ = fetch_checked(url)
+    robots_status, robots_txt, _ = fetch_checked(f"{origin}/robots.txt")
+    sitemap_status, _, _ = fetch_checked(f"{origin}/sitemap.xml")
+    llms_status, llms_txt, _ = fetch_checked(f"{origin}/llms.txt")
+    llms_full_status, _, _ = fetch_checked(f"{origin}/llms-full.txt")
 
     return evaluate_map_from_snapshot(
         url=url,

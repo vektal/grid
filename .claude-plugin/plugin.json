@@ -1,7 +1,7 @@
 {
   "name": "vektal-grid",
-  "version": "0.3.0",
-  "description": "Vektal's single master grid skill (name: grid): local 23-check Map Check, AI-native 50/100/200 Buyer-Question Bullseye (--skeleton, --validate), live 7-engine Grid via API/MCP, and prioritized Page Action Plan.",
+  "version": "0.3.1",
+  "description": "Vektal's single master grid skill (name: grid): local 23-check Map Check, AI-native 50/100/200 Buyer-Question Bullseye (--skeleton, --validate), live 5-engine Grid API bundle for a 7-surface Read, and prioritized Page Action Plan.",
   "author": {
     "name": "Vektal",
     "url": "https://vektal.systems"

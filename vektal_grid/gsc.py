@@ -4,10 +4,40 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 
+
+MAX_ZIP_ENTRIES = 500
+MAX_ZIP_UNCOMPRESSED_BYTES = 50 * 1024 * 1024
+
+
+def _validate_zip_members(zf: zipfile.ZipFile) -> None:
+    """Reject zip-slip paths and zip-bomb entry/size limits."""
+    infos = zf.infolist()
+    if len(infos) > MAX_ZIP_ENTRIES:
+        raise ValueError(
+            f"GSC export zip has too many entries ({len(infos)} > {MAX_ZIP_ENTRIES})"
+        )
+    total_size = 0
+    for info in infos:
+        name = info.filename or ""
+        normalized = name.replace("\\", "/")
+        if (
+            not normalized
+            or normalized.startswith("/")
+            or re.match(r"^[A-Za-z]:", normalized)
+            or any(part == ".." for part in normalized.split("/"))
+            or "\x00" in normalized
+        ):
+            raise ValueError(f"Unsafe zip member path rejected: {name!r}")
+        total_size += int(info.file_size or 0)
+        if total_size > MAX_ZIP_UNCOMPRESSED_BYTES:
+            raise ValueError(
+                f"GSC export zip exceeds {MAX_ZIP_UNCOMPRESSED_BYTES} uncompressed bytes"
+            )
 
 GSC_EXPORT_GUIDE = """How to export your Google Search Console queries (30 seconds):
   1. Open https://search.google.com/search-console and select your property.
@@ -87,6 +117,7 @@ def parse_gsc_export(path: str | Path, brand_name: str = "", limit: int = 30) ->
     text = ""
     if p.suffix.lower() == ".zip":
         with zipfile.ZipFile(p, "r") as zf:
+            _validate_zip_members(zf)
             names = zf.namelist()
             target = next(
                 (n for n in names if "quer" in n.lower() or "suchanfrag" in n.lower()),
@@ -94,7 +125,13 @@ def parse_gsc_export(path: str | Path, brand_name: str = "", limit: int = 30) ->
             )
             if not target:
                 raise ValueError("No Queries CSV found inside GSC export zip.")
-            text = zf.read(target).decode("utf-8", errors="replace")
+            with zf.open(target) as member:
+                raw = member.read(MAX_ZIP_UNCOMPRESSED_BYTES + 1)
+            if len(raw) > MAX_ZIP_UNCOMPRESSED_BYTES:
+                raise ValueError(
+                    f"GSC export zip exceeds {MAX_ZIP_UNCOMPRESSED_BYTES} uncompressed bytes"
+                )
+            text = raw.decode("utf-8", errors="replace")
     else:
         text = p.read_text(encoding="utf-8", errors="replace")
 

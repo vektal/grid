@@ -12,10 +12,18 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Sequence
 
-from . import CREDITS_PER_EUR, DEFAULT_API_BASE, GRID_MATRIX_SCHEMA
+from . import CREDITS_PER_EUR, DEFAULT_API_BASE, GRID_MATRIX_SCHEMA, __version__
 
 CREDS_PATH = Path.home() / ".vektal" / "credentials.json"
-UA = "vektal-grid/0.1 (+https://vektal.systems)"
+
+MODE_CREDITS: dict[str, int] = {
+    "bundle": 80,
+    "cached": 2,
+    "standard": 10,
+    "frontier": 25,
+}
+DEFAULT_QUOTE_MODE = "bundle"
+UA = f"vektal-grid/{__version__} (+https://vektal.systems)"
 
 
 class GridAPIError(RuntimeError):
@@ -62,10 +70,37 @@ def load_api_key(creds_path: Path = CREDS_PATH) -> str:
     return ""
 
 
+def mask_api_key(key: str) -> str:
+    """Never reveal an API key; show only a redacted tail."""
+    key = (key or "").strip()
+    if not key:
+        return ""
+    return f"***{key[-4:]}"
+
+
 def save_credentials(data: dict[str, Any], creds_path: Path = CREDS_PATH) -> Path:
+    """Atomically write credentials with 0600 permissions."""
+    import tempfile
+
     creds_path.parent.mkdir(parents=True, exist_ok=True)
-    creds_path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-    os.chmod(creds_path, stat.S_IRUSR | stat.S_IWUSR)
+    payload = (json.dumps(data, indent=2) + "\n").encode("utf-8")
+    fd, tmp_name = tempfile.mkstemp(prefix=".credentials-", suffix=".tmp", dir=str(creds_path.parent))
+    tmp_path = Path(tmp_name)
+    try:
+        os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(payload)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chmod(tmp_path, stat.S_IRUSR | stat.S_IWUSR)
+        os.replace(tmp_path, creds_path)
+        os.chmod(creds_path, stat.S_IRUSR | stat.S_IWUSR)
+    except Exception:
+        try:
+            tmp_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+        raise
     return creds_path
 
 
@@ -135,15 +170,29 @@ def get_balance(api_key: str, api_base: str = DEFAULT_API_BASE) -> dict[str, Any
         raise
 
 
-def estimate_local_quote(questions: int, passes: int = 1, credits_per_query: int = 10) -> dict[str, Any]:
-    """Deterministic fallback quote matching D-336/D-196 (1,000 credits = 1 EUR; 2 credits cached, 10 standard, 25 frontier, 80 five-engine bundle)."""
-    total_credits = max(1, questions) * max(1, passes) * credits_per_query
+def estimate_local_quote(
+    questions: int,
+    passes: int = 1,
+    credits_per_query: int | None = None,
+    mode: str = DEFAULT_QUOTE_MODE,
+) -> dict[str, Any]:
+    """Deterministic local quote at the published rate (1,000 credits = 1 EUR).
+
+    Modes: bundle (80 cr, default live 5-engine bundle), cached (2 cr),
+    standard (10 cr), frontier (25 cr).
+    """
+    if mode not in MODE_CREDITS:
+        raise ValueError(f"unknown quote mode: {mode!r} (choose from {', '.join(MODE_CREDITS)})")
+    per_query = MODE_CREDITS[mode] if credits_per_query is None else int(credits_per_query)
+    total_credits = max(1, questions) * max(1, passes) * per_query
     return {
         "questions": questions,
         "passes": passes,
+        "mode": mode,
+        "credits_per_query": per_query,
         "credits_estimated": total_credits,
-        "eur_estimated": round(total_credits / 1000.0, 2),
-        "basis": "local_estimate_d196",
+        "eur_estimated": round(total_credits / CREDITS_PER_EUR, 2),
+        "basis": "local_published_rate",
     }
 
 
@@ -153,21 +202,24 @@ def quote_run(
     passes: int = 1,
     api_key: str = "",
     api_base: str = DEFAULT_API_BASE,
+    mode: str = DEFAULT_QUOTE_MODE,
 ) -> dict[str, Any]:
-    """Call POST /v1/quote (0 credits) when available, falling back to deterministic D-196 estimate."""
+    """Call POST /v1/quote (0 credits) when available, falling back to the local published rate."""
+    if mode not in MODE_CREDITS:
+        raise ValueError(f"unknown quote mode: {mode!r} (choose from {', '.join(MODE_CREDITS)})")
     if api_key:
         try:
             data, _ = _http_json(
                 "POST",
                 f"{api_base.rstrip('/')}/v1/quote",
                 api_key=api_key,
-                body={"questions": list(questions), "passes": passes},
+                body={"questions": list(questions), "passes": passes, "mode": mode},
             )
             return data
         except GridAPIError as e:
             if e.status not in (404, 405):
                 raise
-    return estimate_local_quote(len(questions), passes=passes)
+    return estimate_local_quote(len(questions), passes=passes, mode=mode)
 
 
 def ask_grid(

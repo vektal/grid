@@ -119,7 +119,7 @@ using the exact fields in [`04-page-plan.md`](04-page-plan.md):
 - **Already there / Missing:** what to keep untouched vs. the exact gap to add (no-rebuild boundary)
 - **Questions this page must answer:** literal `bq_xxx` IDs + quoted buyer questions
 - **Deliverable:** concrete page/section outline or ready-to-publish markdown (answer-first, raw HTML facts/prices, zero invented claims)
-- **Verify next:** run Stage 1 `check-the-map` (free crawl/HTML check) and, when ready to measure live AI answers across 7 engines, run the validated prompt set through [`03-grid.md`](03-grid.md) / Vektal MCP.
+- **Verify next:** run Stage 1 `vektal-grid map` (free crawl/HTML check) and, when ready to measure live AI answers across 7 engines, run the validated prompt set through [`03-grid.md`](03-grid.md) / Vektal MCP.
 
 ## Output contract
 

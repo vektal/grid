@@ -723,12 +723,12 @@ def render_bullseye_markdown(result: Mapping, *, date: str = "") -> str:
         lines += [
             "1. Fill every empty `buyer prompt` cell with a real buyer question (host AI writes it).",
             "2. Keep every metadata column unchanged and validate with `python3 -m vektal_grid.cli bullseye --validate <file>`.",
-            "3. Then run any prompt through the free door, the Grid API or `check-the-grid`.",
+            "3. Then run any prompt through the free door, the Grid API or `vektal-grid grid`.",
             "",
         ]
     else:
         lines += [
-            "1. Run any prompt through the free door, the Grid API or `check-the-grid`.",
+            "1. Run any prompt through the free door, the Grid API or `vektal-grid grid`.",
             "2. Keep the branded rows separate from the non-branded rows when reading the result.",
             "3. The promise is readable, verifiable, quotable. No prompt here promises a ranking.",
             "",

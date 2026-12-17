@@ -7,7 +7,7 @@ page briefs **without rebuilding what already exists**.
 ## When to run this stage
 
 After Stage 2 (`--skeleton` → author every question → `--validate`) and, ideally, after Stage 1
-(`check-the-map`) so you know which pages exist and what already passes the 23 checks.
+(`vektal-grid map`) so you know which pages exist and what already passes the 23 checks.
 
 ## Ranking order
 
@@ -57,7 +57,7 @@ or footer group the page belongs to; never create an orphan page).
   cost?" · `bq_006` "Is there a one-off price without a subscription?"
 - **Deliverable:** add a 4-row scope table in raw HTML under the price cards, plus a 3-question
   FAQ that mirrors the visible answers; no new claims, no invented numbers.
-- **Verify next:** `check-the-map <URL>` → confirm the fact table passes; then run `bq_001`
+- **Verify next:** `vektal-grid map <URL>` → confirm the fact table passes; then run `bq_001`
   and `bq_006` through the Grid quote and check citation in the next pass.
 ```
 

@@ -1,8 +1,8 @@
 # AGENTS.md — vektal/grid
 
 This repository provides **one** deterministic, zero-dependency master agent skill — `grid` —
-plus its unified Python stdlib CLI (`vektal-grid`, and the legacy aliases `check-the-map`,
-`check-the-grid`, `check-the-bullseye`).
+plus its unified Python stdlib CLI (`vektal-grid`, with subcommands `map`, `bullseye`, `quote`,
+`grid`, `diff`, `register`).
 
 **Single skill layout:**
 
@@ -13,7 +13,7 @@ plus its unified Python stdlib CLI (`vektal-grid`, and the legacy aliases `check
 - `references/02-bullseye.md` — Stage 2: AI-native 50 / 100 / 200 buyer-question workflow:
   deterministic quota skeleton (`--skeleton`), host-AI authored questions, invariant validator
   (`--validate`) across DE / AT / CH / EN (zero network, zero account).
-- `references/03-grid.md` — Stage 3: live 7-engine AI citation checks via Vektal Grid API
+- `references/03-grid.md` — Stage 3: live 5-engine AI citation bundle across a 7-surface Read via Vektal Grid API
   (`https://api.vektal.systems`) or hosted MCP (`https://api.vektal.systems/mcp`), zero-browser
   Hashcash PoW registration, free `/v1/quote` dry-run, `Idempotency-Key` retries, terminal ASCII
   Grid, `--save-state` / `--diff`, and 20→50/100/200 account import handoff.

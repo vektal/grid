@@ -1,0 +1,5 @@
+include SKILL.md
+include mcp.json
+include README.md
+include LICENSE
+recursive-include references *.md

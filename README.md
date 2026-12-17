@@ -19,11 +19,11 @@ The repository has a single `SKILL.md` at the root (`name: grid`) with four refe
 |---|---|---|---|---|
 | **1 — Check the Map** | [`references/01-map.md`](references/01-map.md) | 23 deterministic local checks (Crawl · Data/Entity · Answer Readiness), 60s mini-onboarding, optional in-memory Google Search Console export drop-in, 20 diverse buyer questions, portable `vektal-onboarding.v1.json` | **€0 (100% local)** | No |
 | **2 — Buyer-Question Bullseye** | [`references/02-bullseye.md`](references/02-bullseye.md) | AI-native 50 / 100 / 200 buyer-question workflow: deterministic quota skeleton (`--skeleton`), host-AI authored questions, invariant validator (`--validate`) across DE / AT / CH / EN | **€0 (100% local)** | No |
-| **3 — Check the Grid** | [`references/03-grid.md`](references/03-grid.md) | Live 7-engine AI citation checks via hosted MCP (`https://api.vektal.systems/mcp`) or the Grid API, terminal ASCII Grid, `--save-state` / `--diff`, free `/v1/quote`, `Idempotency-Key` retries, 20→50/100/200 account import | Prepaid credits (quote shows exact cost) | Browserless signup, 2s |
+| **3 — Check the Grid** | [`references/03-grid.md`](references/03-grid.md) | Live 5-engine AI citation bundle across a 7-surface Read via hosted MCP (`https://api.vektal.systems/mcp`) or the Grid API, terminal ASCII Grid, `--save-state` / `--diff`, free `/v1/quote`, `Idempotency-Key` retries, 20→50/100/200 account import | Prepaid credits (quote shows exact cost) | Browserless signup, 2s |
 | **4 — Page Action Plan** | [`references/04-page-plan.md`](references/04-page-plan.md) | Prioritized SpreadJam-style hand-off blocks: `Edit existing` / `Create new`, target URL, already there / missing, literal `bq_xxx` questions, deliverable, `map → grid` verify loop | **€0** | No |
 
 Legacy console commands remain available after `pip install -e .`:
-`vektal-grid`, `check-the-map`, `check-the-grid`, `check-the-bullseye`.
+`vektal-grid` (subcommands `map`, `bullseye`, `quote`, `grid`, `diff`, `register`).
 
 ---
 
@@ -129,7 +129,7 @@ ANSWERS (5/6)  · /llms.txt (24 links), /llms-full.txt, 1 H1, 2 question heading
 
 ## Seamless 20 → 50 / 100 / 200 Account Handoff
 
-`check-the-map` exports a portable **`vektal-onboarding.v1.json`** bundle containing your site
+`vektal-grid map` exports a portable **`vektal-onboarding.v1.json`** bundle containing your site
 profile, Map Check summary, optional in-memory GSC query terms (raw GSC file is never persisted
 or uploaded), and your **20 generated buyer questions**.
 

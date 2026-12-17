@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vektal-grid"
-version = "0.3.0"
-description = "Vektal's single master grid skill (name: grid): local 23-check Map Check, AI-native Buyer-Question Bullseye (--skeleton, --validate), live 7-engine Grid API/MCP and prioritized Page Action Plan."
+version = "0.3.1"
+description = "Vektal's single master grid skill (name: grid): local 23-check Map Check, AI-native Buyer-Question Bullseye (--skeleton, --validate), live 5-engine Grid API bundle for a 7-surface Read, and prioritized Page Action Plan."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
@@ -29,9 +29,13 @@ Repository = "https://github.com/vektal/grid"
 
 [project.scripts]
 vektal-grid = "vektal_grid.cli:main"
-check-the-map = "vektal_grid.cli:main_map"
-check-the-grid = "vektal_grid.cli:main_grid"
-check-the-bullseye = "vektal_grid.cli:main_bullseye"
 
 [tool.setuptools.packages.find]
 include = ["vektal_grid*"]
+
+[tool.setuptools]
+include-package-data = true
+
+[tool.setuptools.data-files]
+"share/vektal-grid" = ["SKILL.md", "mcp.json", "README.md", "LICENSE"]
+"share/vektal-grid/references" = ["references/*.md"]

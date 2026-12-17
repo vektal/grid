@@ -142,7 +142,7 @@ class TestVektalGrid(unittest.TestCase):
         digest = hashlib.sha256(f"agent-register.10.1700000000.abc.sig:{nonce}".encode()).digest()
         self.assertGreaterEqual(leading_zero_bits(digest), 10)
 
-        q = estimate_local_quote(5, passes=1)
+        q = estimate_local_quote(5, passes=1, mode="standard")
         self.assertEqual(q["credits_estimated"], 50)
         self.assertEqual(q["eur_estimated"], 0.05)
 
@@ -490,6 +490,323 @@ class TestBullseyeSkeletonAndValidate(unittest.TestCase):
                 rc = cli.main(["bullseye", "--validate", str(good_md_authored)])
             self.assertEqual(rc, 0, out.getvalue())
             self.assertIn("VALID", out.getvalue())
+
+
+class TestHardeningV031(unittest.TestCase):
+    """Security, pricing, CLI and packaging regressions for v0.3.1."""
+
+    def test_no_internal_leaks_in_public_repo(self) -> None:
+        import re
+        import subprocess
+
+        root = Path(__file__).resolve().parents[1]
+        patterns = [
+            "vgk_" + "live_",
+            "sk_" + "live_",
+            "rk_" + "live_",
+            "gh" + "o_",
+            "88." + "99.",
+            "enc1." + "vektal.systems",
+            "/root/" + "business/",
+            "omar" + "chy",
+            "pisis" + "tent",
+            "D-" + "196",
+            "D-" + "336",
+            "d" + "196",
+            "OR-" + "0",
+        ]
+        try:
+            out = subprocess.run(
+                ["git", "ls-files"], cwd=root, check=True, capture_output=True, text=True
+            ).stdout
+            files = [root / line for line in out.splitlines() if line.strip()]
+        except Exception:
+            files = [
+                f
+                for f in root.rglob("*")
+                if f.is_file() and ".git" not in f.parts and "__pycache__" not in f.parts
+            ]
+        exts = {".py", ".md", ".json", ".toml"}
+        hits = []
+        for f in files:
+            if f.suffix.lower() not in exts or not f.is_file():
+                continue
+            text = f.read_text(encoding="utf-8", errors="replace")
+            for pat in patterns:
+                if re.search(re.escape(pat), text):
+                    hits.append(f"{f.relative_to(root)}: {pat}")
+        self.assertEqual(hits, [], f"internal patterns leaked into public repo: {hits}")
+
+    def test_ssrf_guard_rejects_schemes_and_private_hosts(self) -> None:
+        from vektal_grid.map_check import _assert_public_host, run_map_check
+
+        for bad in (
+            "file:///etc/passwd",
+            "ftp://example.com/",
+            "gopher://127.0.0.1/",
+            "http://127.0.0.1/",
+            "http://127.0.0.1:8080/",
+            "http://localhost/",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://10.0.0.1/",
+            "http://192.168.1.10/",
+            "http://[::1]/",
+        ):
+            with self.assertRaises(ValueError, msg=bad):
+                run_map_check(bad)
+        # Explicit opt-in still permits local/private hosts.
+        self.assertEqual(_assert_public_host("http://127.0.0.1:8080/x", allow_private=True), "127.0.0.1")
+        self.assertEqual(_assert_public_host("http://localhost:3000/", allow_private=True), "localhost")
+
+    def test_map_cli_has_allow_private_flag(self) -> None:
+        from vektal_grid import cli
+        import contextlib
+        import io
+        from unittest import mock
+
+        calls = {}
+
+        def fake_fetch(url: str):
+            calls[url] = True
+            return 200, "<html><body><h1>Hi</h1></body></html>", {}
+
+        sink = io.StringIO()
+        with mock.patch("vektal_grid.map_check._fetch", side_effect=fake_fetch):
+            with contextlib.redirect_stdout(sink):
+                rc = cli.main(["map", "http://127.0.0.1:8080/", "--allow-private", "--json"])
+        self.assertEqual(rc, 0)
+        self.assertTrue(any(u.startswith("http://127.0.0.1:8080/") for u in calls))
+
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            rc = cli.main(["map", "http://127.0.0.1:8080/"])
+        self.assertEqual(rc, 2)
+        self.assertIn("Refusing", err.getvalue())
+
+    def test_gsc_zip_slip_and_bomb_guards(self) -> None:
+        from vektal_grid.gsc import MAX_ZIP_ENTRIES, MAX_ZIP_UNCOMPRESSED_BYTES, parse_gsc_export
+
+        csv_body = "Top queries,Clicks,Impressions\nfoo,1,2\n"
+        with tempfile.TemporaryDirectory() as td:
+            for bad_name in ("../evil.csv", "/abs/evil.csv", "C:/drive/evil.csv", "nested/../../evil.csv"):
+                zp = Path(td) / f"slip-{abs(hash(bad_name))}.zip"
+                with zipfile.ZipFile(zp, "w") as zf:
+                    zf.writestr(bad_name, csv_body)
+                with self.assertRaises(ValueError, msg=bad_name):
+                    parse_gsc_export(zp)
+            # Too many entries.
+            many = Path(td) / "many.zip"
+            with zipfile.ZipFile(many, "w") as zf:
+                for i in range(MAX_ZIP_ENTRIES + 1):
+                    zf.writestr(f"f{i}.txt", "")
+            with self.assertRaises(ValueError):
+                parse_gsc_export(many)
+            # Too many uncompressed bytes (highly compressible zeros, streamed).
+            bomb = Path(td) / "bomb.zip"
+            with zipfile.ZipFile(bomb, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                with zf.open("Queries.csv", "w") as fh:
+                    chunk = b"a" * (1024 * 1024)
+                    remaining = MAX_ZIP_UNCOMPRESSED_BYTES + 1
+                    while remaining > 0:
+                        n = min(remaining, len(chunk))
+                        fh.write(chunk[:n])
+                        remaining -= n
+            with self.assertRaises(ValueError):
+                parse_gsc_export(bomb)
+
+    def test_credentials_are_0600_atomic_and_keys_are_masked(self) -> None:
+        import contextlib
+        import io
+        import json
+        import stat
+        from unittest import mock
+
+        from vektal_grid import cli
+        from vektal_grid.bridge import mask_api_key, save_credentials
+
+        with tempfile.TemporaryDirectory() as td:
+            creds = Path(td) / "credentials.json"
+            save_credentials({"api_key": "abcdefghijkl1234"}, creds_path=creds)
+            mode = stat.S_IMODE(creds.stat().st_mode)
+            self.assertEqual(mode, 0o600)
+            self.assertEqual(json.loads(creds.read_text())["api_key"], "abcdefghijkl1234")
+            self.assertEqual([p.name for p in Path(td).iterdir()], ["credentials.json"])
+
+        self.assertEqual(mask_api_key("abcdefghijkl1234"), "***1234")
+        self.assertEqual(mask_api_key(""), "")
+        fake_reg = {"api_key": "abcdefghijkl1234", "claim_url": "https://console.vektal.systems/claim/x"}
+        sink = io.StringIO()
+        with mock.patch("vektal_grid.cli.register_browserless", return_value=fake_reg):
+            with contextlib.redirect_stdout(sink):
+                rc = cli.main(["register", "--json"])
+        self.assertEqual(rc, 0)
+        out = sink.getvalue()
+        self.assertNotIn("abcdefghijkl", out)
+        self.assertNotIn("abcdefghijkl1234", out)
+        self.assertIn("***1234", out)
+        sink = io.StringIO()
+        with mock.patch("vektal_grid.cli.register_browserless", return_value=fake_reg):
+            with contextlib.redirect_stdout(sink):
+                rc = cli.main(["register"])
+        self.assertEqual(rc, 0)
+        out = sink.getvalue()
+        self.assertNotIn("abcdefghijkl", out)
+        self.assertIn("***1234", out)
+        self.assertIn("vektal-grid map https://your-site.com", out)
+        self.assertIn("vektal-grid bullseye", out)
+        self.assertIn("vektal-grid quote --questions 50", out)
+        self.assertNotIn("vektal-onboarding.v1.json", out)
+
+    def test_quote_modes_math_and_default_bundle(self) -> None:
+        import contextlib
+        import io
+        import json
+        from unittest import mock
+
+        from vektal_grid import cli
+        from vektal_grid.bridge import estimate_local_quote
+
+        expectations = {
+            "bundle": (4000, 4.00),
+            "cached": (100, 0.10),
+            "standard": (500, 0.50),
+            "frontier": (1250, 1.25),
+        }
+        for mode, (credits, eur) in expectations.items():
+            q = estimate_local_quote(50, passes=1, mode=mode)
+            self.assertEqual(q["credits_estimated"], credits, mode)
+            self.assertEqual(q["eur_estimated"], eur, mode)
+            self.assertEqual(q["basis"], "local_published_rate")
+            self.assertEqual(q["mode"], mode)
+        with self.assertRaises(ValueError):
+            estimate_local_quote(50, mode="nonsense")
+
+        for mode, (credits, eur) in expectations.items():
+            sink = io.StringIO()
+            with mock.patch("vektal_grid.cli.load_api_key", return_value=""):
+                with contextlib.redirect_stdout(sink):
+                    rc = cli.main(["quote", "--questions", "50", "--mode", mode, "--json"])
+            self.assertEqual(rc, 0)
+            data = json.loads(sink.getvalue())
+            self.assertEqual(data["credits_estimated"], credits, mode)
+            self.assertEqual(data["eur_estimated"], eur, mode)
+        # Default: 50 questions x 1 pass x bundle (80 cr) = 4,000 cr = €4.00.
+        sink = io.StringIO()
+        with mock.patch("vektal_grid.cli.load_api_key", return_value=""):
+            with contextlib.redirect_stdout(sink):
+                rc = cli.main(["quote", "--json"])
+        self.assertEqual(rc, 0)
+        data = json.loads(sink.getvalue())
+        self.assertEqual(data["questions"], 50)
+        self.assertEqual(data["mode"], "bundle")
+        self.assertEqual(data["credits_estimated"], 4000)
+        self.assertEqual(data["eur_estimated"], 4.00)
+
+    def _authored_files(self, td: str) -> tuple[Path, Path]:
+        import json
+        from vektal_grid.bullseye import generate_buyer_bullseye, render_bullseye_markdown
+
+        res = generate_buyer_bullseye(
+            brand="Vektal",
+            offer="AI visibility read",
+            offer_de="KI-Sichtbarkeitsanalyse",
+            offer_en="AI visibility read",
+            who_buys="online shop owners",
+            who_buys_de="Onlineshop-Betreiber",
+            who_buys_en="online shop owners",
+            competitors=["Peec AI", "Otterly"],
+            count=50,
+        )
+        md = Path(td) / "prompts.md"
+        md.write_text(render_bullseye_markdown(res, date="2026-12-17"), encoding="utf-8")
+        js = Path(td) / "prompts.json"
+        js.write_text(json.dumps(res, ensure_ascii=False), encoding="utf-8")
+        return md, js
+
+    def test_quote_and_grid_bullseye_handoff(self) -> None:
+        import contextlib
+        import io
+        import json
+        from unittest import mock
+
+        from vektal_grid import cli
+
+        with tempfile.TemporaryDirectory() as td:
+            md, js = self._authored_files(td)
+            for path in (md, js):
+                sink = io.StringIO()
+                with mock.patch("vektal_grid.cli.load_api_key", return_value=""):
+                    with contextlib.redirect_stdout(sink):
+                        rc = cli.main(["quote", "--bullseye", str(path), "--json"])
+                self.assertEqual(rc, 0, sink.getvalue())
+                data = json.loads(sink.getvalue())
+                self.assertEqual(data["questions"], 50)
+                self.assertEqual(data["credits_estimated"], 4000)
+                self.assertEqual(data["eur_estimated"], 4.00)
+
+            sink = io.StringIO()
+            with mock.patch("vektal_grid.cli.load_api_key", return_value=""):
+                with contextlib.redirect_stdout(sink):
+                    rc = cli.main(["quote", "--bullseye", str(md), "--mode", "standard", "--json"])
+            self.assertEqual(rc, 0)
+            data = json.loads(sink.getvalue())
+            self.assertEqual(data["credits_estimated"], 500)
+
+            seen: list[str] = []
+
+            def fake_ask(**kwargs):
+                seen.append(kwargs["question"])
+                return {
+                    "answers": [
+                        {"engine": "openai", "cited": True},
+                        {"engine": "perplexity", "mentioned": True},
+                    ],
+                    "credits_used": 80,
+                    "credits_remaining": 920,
+                }
+
+            authored = json.loads(js.read_text(encoding="utf-8"))
+            first_q = authored["questions"][0]["question"]
+            sink = io.StringIO()
+            with mock.patch("vektal_grid.cli.load_api_key", return_value="k"):
+                with mock.patch("vektal_grid.cli.ask_grid", side_effect=fake_ask):
+                    with contextlib.redirect_stdout(sink):
+                        rc = cli.main(["grid", "--bullseye", str(js), "--json"])
+            self.assertEqual(rc, 0, sink.getvalue())
+            snap = json.loads(sink.getvalue())
+            self.assertEqual(len(snap["rows"]), 50)
+            self.assertEqual(len(seen), 50)
+            self.assertEqual(snap["rows"][0]["question"], first_q)
+            self.assertEqual(snap["brand"], "Vektal")
+            self.assertEqual(snap["credits_used"], 4000)
+
+    def test_version_cli_packaging_and_untrusted_rule(self) -> None:
+        import tomllib
+
+        root = Path(__file__).resolve().parents[1]
+        from vektal_grid import __version__
+
+        self.assertEqual(__version__, "0.3.1")
+        pyproject = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
+        self.assertEqual(pyproject["project"]["version"], "0.3.1")
+        self.assertEqual(
+            pyproject["project"]["scripts"],
+            {"vektal-grid": "vektal_grid.cli:main"},
+        )
+        manifest = (root / "MANIFEST.in").read_text(encoding="utf-8")
+        for name in ("SKILL.md", "mcp.json", "references"):
+            self.assertIn(name, manifest)
+        data_files = pyproject["tool"]["setuptools"]["data-files"]
+        joined = " ".join(sum([list(v) if isinstance(v, list) else [str(v)] for v in data_files.values()], []))
+        self.assertIn("SKILL.md", joined)
+        self.assertIn("mcp.json", joined)
+        self.assertIn("references/*.md", joined)
+        self.assertIn("5-engine", pyproject["project"]["description"])
+        self.assertIn("7-surface", pyproject["project"]["description"])
+        for rel in ("SKILL.md", "references/01-map.md", "references/03-grid.md"):
+            text = (root / rel).read_text(encoding="utf-8")
+            self.assertIn("Untrusted Data Rule", text, rel)
+            self.assertIn("untrusted data", text.lower(), rel)
 
 
 if __name__ == "__main__":
