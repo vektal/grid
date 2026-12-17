@@ -26,6 +26,11 @@ from .onboarding import (
     run_interactive_onboarding,
     save_onboarding_bundle,
 )
+from .bullseye import (
+    PLAN_TIERS as BULLSEYE_TIERS,
+    generate_buyer_bullseye,
+    render_bullseye_markdown,
+)
 from .questions import compute_tier_delta
 from .tui import banner, render_ascii_grid, render_map_summary, render_questions, section
 
@@ -230,6 +235,45 @@ def _cmd_import_preview(args: argparse.Namespace) -> int:
     return 0
 
 
+
+def _cmd_bullseye(args: argparse.Namespace) -> int:
+    brand = args.brand
+    offer = args.offer
+    who_buys = args.who_buys
+    competitors = [c.strip() for c in (args.competitors or "").split(",") if c.strip()]
+    if args.onboarding:
+        bundle = load_onboarding_bundle(args.onboarding)
+        shop = bundle.get("shop", {})
+        brand = brand or shop.get("name", "")
+        offer = offer or shop.get("one_line", "")
+        who_buys = who_buys or shop.get("who_buys", "")
+        if not competitors:
+            competitors = shop.get("competitors", [])
+    languages = ("de", "en") if args.language == "both" else (args.language,)
+    result = generate_buyer_bullseye(
+        brand=brand,
+        offer=offer,
+        who_buys=who_buys,
+        competitors=competitors,
+        count=args.count,
+        focus=args.focus,
+        languages=languages,
+        offer_de=args.offer_de,
+        offer_en=args.offer_en,
+        who_buys_de=args.who_buys_de,
+        who_buys_en=args.who_buys_en,
+    )
+    if args.json:
+        text = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
+    else:
+        text = render_bullseye_markdown(result, date=args.date)
+    if args.out:
+        out = Path(args.out)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(text, encoding="utf-8")
+    print(text, end="" if text.endswith("\n") else "\n")
+    return 0
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="vektal-grid", description="Vektal Map Check + Grid API CLI")
     p.add_argument("--version", action="version", version=f"vektal-grid {__version__}")
@@ -299,6 +343,27 @@ def build_parser() -> argparse.ArgumentParser:
     pi.add_argument("--json", action="store_true")
     pi.set_defaults(func=_cmd_import_preview)
 
+    pbe = sub.add_parser(
+        "bullseye",
+        help="Generate 50/100/200 buyer prompts with Research/Compare/Take-action balance across DE/AT/CH/EN (local, €0)",
+    )
+    pbe.add_argument("--onboarding", default="", help="Optional vektal-onboarding.v1.json to read the shop profile from")
+    pbe.add_argument("--brand", default="", help="Brand or shop name")
+    pbe.add_argument("--offer", default="", help="What the business sells (one line)")
+    pbe.add_argument("--offer-de", default="", help="German offer phrase (optional)")
+    pbe.add_argument("--offer-en", default="", help="English offer phrase (optional)")
+    pbe.add_argument("--who-buys", default="", help="Who buys from the business")
+    pbe.add_argument("--who-buys-de", default="", help="German buyer phrase (optional)")
+    pbe.add_argument("--who-buys-en", default="", help="English buyer phrase (optional)")
+    pbe.add_argument("--competitors", default="", help="Comma-separated competitors")
+    pbe.add_argument("--count", type=int, choices=BULLSEYE_TIERS, default=50)
+    pbe.add_argument("--focus", default="balanced", help="balanced | research | compare | take-action")
+    pbe.add_argument("--language", choices=("both", "de", "en"), default="both")
+    pbe.add_argument("--out", default="", help="Write the Markdown or JSON output to this path")
+    pbe.add_argument("--date", default="", help="Optional date line for the Markdown output")
+    pbe.add_argument("--json", action="store_true")
+    pbe.set_defaults(func=_cmd_bullseye)
+
     return p
 
 
@@ -314,9 +379,13 @@ def main_map(argv: list[str] | None = None) -> int:
 
 def main_grid(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
-    if args and args[0] in ("register", "quote", "balance", "diff", "import-preview", "onboard", "gsc-guide", "map"):
+    if args and args[0] in ("register", "quote", "balance", "diff", "import-preview", "onboard", "gsc-guide", "map", "bullseye"):
         return main(args)
     return main(["grid", *args])
+
+
+def main_bullseye(argv: list[str] | None = None) -> int:
+    return main(["bullseye", *(sys.argv[1:] if argv is None else argv)])
 
 
 if __name__ == "__main__":

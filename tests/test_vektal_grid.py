@@ -8,6 +8,15 @@ import zipfile
 from pathlib import Path
 
 from vektal_grid.bridge import diff_grid_runs, estimate_local_quote, leading_zero_bits, solve_hashcash
+from vektal_grid.bullseye import (
+    BULLSEYE_SCHEMA,
+    FOCUSES,
+    INTENTS,
+    PLAN_TIERS,
+    RUNGS,
+    generate_buyer_bullseye,
+    render_bullseye_markdown,
+)
 from vektal_grid.gsc import parse_gsc_export
 from vektal_grid.map_check import evaluate_map_from_snapshot
 from vektal_grid.onboarding import build_onboarding_bundle
@@ -141,6 +150,109 @@ class TestVektalGrid(unittest.TestCase):
         self.assertEqual(len(d["lost"]), 1)
         grid_text = render_ascii_grid(curr["rows"], ["openai", "perplexity"])
         self.assertIn("THE GRID", grid_text)
+
+
+class TestBullseye(unittest.TestCase):
+    PROFILE = dict(
+        brand="Vektal",
+        offer="AI visibility read",
+        offer_de="KI-Sichtbarkeitsanalyse",
+        who_buys="online shop owners and agencies",
+        who_buys_de="Onlineshop-Betreiber und Agenturen",
+        competitors=["Peec AI", "Otterly", "Profound", "Promptwatch"],
+    )
+
+    def test_50_100_200_are_unique_and_balanced(self) -> None:
+        for count in PLAN_TIERS:
+            res = generate_buyer_bullseye(**self.PROFILE, count=count)
+            qs = res["questions"]
+            self.assertEqual(res["schema"], BULLSEYE_SCHEMA)
+            self.assertEqual(len(qs), count)
+            self.assertEqual(len({q["question"].lower() for q in qs}), count)
+            self.assertEqual(res["balance"]["languages"], {"de": count // 2, "en": count // 2})
+            self.assertEqual(set(res["balance"]["focuses"]), set(FOCUSES))
+            self.assertEqual(set(res["balance"]["intents"]), set(INTENTS))
+            self.assertEqual(set(res["balance"]["rungs"]), set(RUNGS))
+            # All four locale buckets appear: AT, DE, CH, EN.
+            self.assertEqual(set(res["balance"]["markets"]), {"AT", "DE", "CH", "EN"})
+            # Every de prompt is in AT/DE/CH; every en prompt is EN.
+            for q in qs:
+                if q["language"] == "de":
+                    self.assertIn(q["market"], {"AT", "DE", "CH"})
+                else:
+                    self.assertEqual(q["market"], "EN")
+
+    def test_focus_presets_match_declared_mixes(self) -> None:
+        for focus, spec in (
+            ("research", {"informational": 50, "commercial": 40, "transactional": 10}),
+            ("compare", {"informational": 25, "commercial": 50, "transactional": 25}),
+            ("take_action", {"informational": 25, "commercial": 25, "transactional": 50}),
+        ):
+            res = generate_buyer_bullseye(**self.PROFILE, count=200, focus=focus)
+            bal = res["balance"]
+            self.assertEqual(set(bal["focuses"]), {focus})
+            total = 200
+            for intent, pct in spec.items():
+                observed = bal["intents"][intent] / total * 100
+                self.assertLessEqual(abs(observed - pct), 1.5, (focus, intent, observed))
+            if focus == "research":
+                self.assertEqual(bal["branding"], {"non_branded": 200})
+            else:
+                branded_pct = bal["branding"].get("branded", 0) / total * 100
+                self.assertLessEqual(abs(branded_pct - 20), 1.5)
+
+    def test_branding_and_locale_language_rules(self) -> None:
+        res = generate_buyer_bullseye(**self.PROFILE, count=100)
+        for q in res["questions"]:
+            low = q["question"].lower()
+            if q["branding"] == "branded":
+                self.assertIn("vektal", low)
+            else:
+                self.assertNotIn("vektal", low)
+            if q["rung"] != "category_region":
+                continue
+            if q["market"] == "AT":
+                self.assertIn("österreich", low)
+            elif q["market"] == "DE":
+                self.assertIn("deutschland", low)
+            elif q["market"] == "CH":
+                self.assertIn("schweiz", low)
+            elif q["market"] == "EN":
+                self.assertIn("dach", low)
+        self.assertEqual(res, generate_buyer_bullseye(**self.PROFILE, count=100))
+
+    def test_invalid_inputs_are_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            generate_buyer_bullseye(**self.PROFILE, count=20)
+        with self.assertRaises(ValueError):
+            generate_buyer_bullseye(**self.PROFILE, count=50, focus="nonsense")
+        with self.assertRaises(ValueError):
+            generate_buyer_bullseye(brand="", offer="thing", count=50)
+
+    def test_markdown_and_cli_export(self) -> None:
+        res = generate_buyer_bullseye(**self.PROFILE, count=50)
+        md = render_bullseye_markdown(res, date="2026-12-17")
+        self.assertIn("# Buyer-Question Bullseye", md)
+        self.assertIn("de: 25, en: 25", md)
+        self.assertEqual(md.count("| bq_"), 50)
+        from vektal_grid import cli
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as td:
+            out = Path(td) / "prompts.md"
+            sink = io.StringIO()
+            with contextlib.redirect_stdout(sink):
+                rc = cli.main([
+                "bullseye", "--brand", "Vektal", "--offer", "AI visibility read",
+                "--offer-de", "KI-Sichtbarkeitsanalyse",
+                "--who-buys", "online shop owners and agencies",
+                "--who-buys-de", "Onlineshop-Betreiber und Agenturen",
+                "--competitors", "Peec AI,Otterly", "--count", "50",
+                    "--date", "2026-12-17", "--out", str(out),
+                ])
+            self.assertEqual(rc, 0)
+            text = out.read_text(encoding="utf-8")
+            self.assertEqual(text.count("| bq_"), 50)
 
 
 if __name__ == "__main__":
