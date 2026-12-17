@@ -839,7 +839,7 @@ def validate_bullseye(
     The validator refuses a slot-filled template passing as a human-authored set: it
     checks row count and IDs, metadata against the quota skeleton when ``expected`` is
     supplied, branded/non-branded brand presence, duplicate rows, robotic tells,
-    repeated opening stems, comparison competitors and category_region market tokens.
+    repeated 4-word opening stems, comparison competitors and category_region market tokens.
     """
     errors: list[str] = []
     warnings: list[str] = []
@@ -935,10 +935,10 @@ def validate_bullseye(
                 )
 
         word = _opening_words(text, 1)
-        stem = _opening_words(text, 2)
+        stem = _opening_words(text, 4)
         if stem and stem == previous_stem:
             errors.append(
-                f"{qid}: repeated opening stem {stem!r} after {previous_id} (robotic slot-fill tell)"
+                f"{qid}: repeated 4-word opening stem {stem!r} after {previous_id} (robotic slot-fill tell)"
             )
         elif word and word == previous_word:
             warnings.append(f"{qid}: same opening word {word!r} as {previous_id}")

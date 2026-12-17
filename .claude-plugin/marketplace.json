@@ -8,7 +8,7 @@
     {
       "name": "vektal-grid",
       "source": "./",
-      "description": "First put your business on the map (check-the-map: 23 deterministic AEO/GEO checks + GSC export drop-in + 20 buyer questions + buyer-question-bullseye: 50/100/200 balanced DE/AT/CH/EN buyer prompts). Now see where you sit on the Grid (check-the-grid: live 7-engine AI citations)."
+      "description": "One master skill (grid): Stage 1 Check the Map (free local 23-check AEO/GEO crawl + 20 buyer questions), Stage 2 AI-native Buyer-Question Bullseye (--skeleton, --validate, 50/100/200 DE/AT/CH/EN), Stage 3 Check the Grid (live 7-engine AI citations via API/MCP), Stage 4 prioritized Page Action Plan."
     }
   ]
 }

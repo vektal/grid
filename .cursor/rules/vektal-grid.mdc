@@ -1,9 +1,11 @@
 ---
-description: Use Vektal check-the-map (local 23-check AEO/GEO audit + GSC drop-in + 20 buyer questions), buyer-question-bullseye (AI-native 50/100/200 buyer questions: --skeleton, --validate, Page Action Plan) and check-the-grid (live 7-engine AI citation check via Vektal Grid API) whenever the user asks about AI search visibility, AEO, GEO, llms.txt, AI crawlers, buyer prompts, or ChatGPT/Perplexity/Gemini citations.
+description: Use the Vektal Grid master skill (name: grid) — check-the-map (local 23-check AEO/GEO audit + GSC drop-in + 20 buyer questions), buyer-question-bullseye (AI-native 50/100/200 buyer questions: --skeleton, --validate, Page Action Plan), and check-the-grid (live 7-engine AI citation check via hosted MCP/Grid API) — whenever the user asks about AI search visibility, AEO, GEO, llms.txt, AI crawlers, buyer prompts, or ChatGPT/Perplexity/Gemini citations.
 globs:
 alwaysApply: false
 ---
 
-Follow `skills/check-the-map/SKILL.md` for local site readiness, mini-onboarding, GSC export drop-in, and 20 buyer-question generation (0 credits, local stdlib).
-Follow `skills/buyer-question-bullseye/SKILL.md` for AI-native 50/100/200 buyer questions across DE / AT / CH / EN: the CLI emits only the quota skeleton (`--skeleton`) and validates invariants (`--validate`); the host AI authors real buyer questions and maps them into a prioritized Page Action Plan.
-Follow `skills/check-the-grid/SKILL.md` for live 7-engine AI citation checks, dry-run `/v1/quote`, browserless registration, and `--diff` tracking.
+Start at `SKILL.md` (the single `grid` master skill). Follow its progressive-disclosure references:
+- `references/01-map.md` for local site readiness, mini-onboarding, GSC export drop-in, and 20 buyer-question generation (0 credits, local stdlib).
+- `references/02-bullseye.md` for AI-native 50/100/200 buyer questions across DE / AT / CH / EN: the CLI emits only the quota skeleton (`--skeleton`) and validates invariants (`--validate`); the host AI authors real buyer questions.
+- `references/03-grid.md` for live 7-engine AI citation checks via `https://api.vektal.systems/mcp` or the Grid API, dry-run `/v1/quote`, browserless registration, and `--diff` tracking.
+- `references/04-page-plan.md` for the prioritized Page Action Plan (SpreadJam-style hand-off blocks, literal `bq_xxx` questions, `map → grid` verify loop).

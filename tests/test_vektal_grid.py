@@ -356,6 +356,36 @@ class TestBullseyeSkeletonAndValidate(unittest.TestCase):
             self.assertFalse(report["valid"], name)
             self.assertTrue(any(needle in e for e in report["errors"]), (name, report["errors"]))
 
+    def test_repeated_opening_four_word_stem_is_refused(self) -> None:
+        expected = generate_buyer_bullseye(**self.PROFILE, skeleton=True)
+        res = self._authored()
+        res["questions"][0]["question"] = (
+            "ich suche eine geo agentur die mir zeigt wie chatgpt meinen shop zitiert"
+        )
+        res["questions"][1]["question"] = (
+            "ich suche eine geo agentur in deutschland die fuer meinen shop aeo prueft"
+        )
+        report = validate_bullseye(
+            res, brand="Vektal", competitors=self.PROFILE["competitors"], expected=expected
+        )
+        self.assertFalse(report["valid"])
+        self.assertTrue(
+            any("repeated 4-word opening stem" in e for e in report["errors"]),
+            report["errors"],
+        )
+
+    def test_master_skill_is_one_grid_skill_with_four_references(self) -> None:
+        root = Path(__file__).resolve().parents[1]
+        manifest = root / "SKILL.md"
+        self.assertTrue(manifest.is_file())
+        text = manifest.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("---"))
+        self.assertIn("name: grid", text)
+        for name in ("01-map.md", "02-bullseye.md", "03-grid.md", "04-page-plan.md"):
+            self.assertTrue((root / "references" / name).is_file(), name)
+        self.assertFalse((root / "skills").exists())
+        self.assertEqual([p for p in root.rglob("SKILL.md") if ".git" not in p.parts], [manifest])
+
     def test_cli_skeleton_and_validate_roundtrip_markdown_and_json(self) -> None:
         from vektal_grid import cli
         import contextlib
