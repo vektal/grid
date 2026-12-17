@@ -60,9 +60,12 @@ def render_map_summary(report: dict) -> str:
     out.append(section("NEXT STEP — SEE WHERE YOU SIT ON THE GRID"))
     out.append(
         "  Map checks tell you if machines can read your site (local, €0).\n"
-        "  To see whether ChatGPT, Perplexity, Gemini, Claude & Google AI actually cite you:\n"
-        f"    {BOLD}check-the-grid quote --onboarding vektal-onboarding.v1.json{RESET}\n"
-        "  100 credits = €1 (1 credit = €0.01) · zero browser signup via `check-the-grid register`."
+        "  Stage 2 — build a real Buyer-Question Bullseye:\n"
+        f"    {BOLD}vektal-grid bullseye --brand \"<Brand>\" --count 50 --skeleton{RESET}\n"
+        "  Stage 3 — see whether ChatGPT, Perplexity, Gemini, Claude & Google AI actually cite you:\n"
+        f"    {BOLD}vektal-grid quote --onboarding vektal-onboarding.v1.json{RESET}\n"
+        "    or connect the hosted MCP: https://vektal.systems/mcp/\n"
+        "  1,000 credits = €1 (2 cr cached · 10 cr standard · 25 cr frontier · 80 cr 5-engine bundle) · zero browser signup via `vektal-grid register`."
     )
     return "\n".join(out)
 

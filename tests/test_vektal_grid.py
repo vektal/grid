@@ -48,7 +48,7 @@ SAMPLE_HTML = """<!doctype html>
   <h2>What does Vektal check?</h2>
   <p>Vektal runs 41 deterministic checks across crawlability, structured data, and live answer engines so your site is verifiable and quotable.</p>
   <h2>How much does the Grid API cost?</h2>
-  <p>Prepaid credits settle at 100 credits per 1 EUR (1 credit = €0.01), with transparent per-call metering and zero surprise retainers.</p>
+  <p>Prepaid credits settle at 1,000 credits per 1 EUR, with transparent per-call metering and zero surprise retainers.</p>
   <p>Contact admin@vektal.systems for written answers. Pricing starts at €299 for a one-off read or €5 for prepaid Grid API credits.</p>
   <table><tr><th>Tier</th><th>Queries</th></tr><tr><td>Read</td><td>50</td></tr></table>
 </body>
@@ -144,7 +144,7 @@ class TestVektalGrid(unittest.TestCase):
 
         q = estimate_local_quote(5, passes=1)
         self.assertEqual(q["credits_estimated"], 50)
-        self.assertEqual(q["eur_estimated"], 0.5)
+        self.assertEqual(q["eur_estimated"], 0.05)
 
         prev = {"rows": [{"question": "Q1", "engines": {"openai": "absent", "perplexity": "cited"}}]}
         curr = {"rows": [{"question": "Q1", "engines": {"openai": "cited", "perplexity": "absent"}}]}
@@ -153,6 +153,42 @@ class TestVektalGrid(unittest.TestCase):
         self.assertEqual(len(d["lost"]), 1)
         grid_text = render_ascii_grid(curr["rows"], ["openai", "perplexity"])
         self.assertIn("THE GRID", grid_text)
+
+    def test_map_output_has_no_legacy_rate_or_stale_cli_or_robo_questions(self) -> None:
+        import contextlib
+        import io
+        from unittest import mock
+
+        from vektal_grid import cli
+        from vektal_grid.tui import render_map_summary
+
+        report = evaluate_map_from_snapshot(
+            url="https://vektal.systems/",
+            status=200,
+            html=SAMPLE_HTML,
+            robots_status=200,
+            robots_txt="User-agent: *\nAllow: /\n",
+            sitemap_status=200,
+            llms_status=200,
+            llms_txt="# Vektal\n- https://vektal.systems/\n",
+            llms_full_status=200,
+        )
+        summary = render_map_summary(report)
+        self.assertIn("1,000 credits = €1", summary)
+        self.assertNotIn("100 credits = €1", summary)
+        self.assertNotIn("check-the-grid", summary)
+        self.assertIn("vektal-grid bullseye", summary)
+        self.assertIn("vektal-grid quote", summary)
+        self.assertIn("vektal-grid register", summary)
+
+        sink = io.StringIO()
+        with mock.patch("vektal_grid.cli.run_map_check", return_value=report):
+            with contextlib.redirect_stdout(sink):
+                rc = cli.main(["map", "https://vektal.systems/"])
+        self.assertEqual(rc, 0)
+        output = sink.getvalue()
+        self.assertNotIn("BUYER QUESTIONS (20 generated", output)
+        self.assertNotIn("check-the-grid", output)
 
 
 class TestBullseye(unittest.TestCase):

@@ -7,6 +7,6 @@ ONBOARDING_SCHEMA = "vektal.onboarding.v1"
 GRID_MATRIX_SCHEMA = "vektal.grid_matrix.v1"
 BULLSEYE_SCHEMA = "vektal.bullseye.v1"
 
-CREDITS_PER_EUR = 100
+CREDITS_PER_EUR = 1000
 DEFAULT_API_BASE = "https://api.vektal.systems"
 DEFAULT_CONSOLE_BASE = "https://console.vektal.systems"

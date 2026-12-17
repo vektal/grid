@@ -61,7 +61,6 @@ def _cmd_map(args: argparse.Namespace) -> int:
         print(json.dumps({"map_report": report, "onboarding": bundle}, indent=2, ensure_ascii=False))
         return 0
     print(render_map_summary(report))
-    print(render_questions(bundle["questions"]))
     if args.save_onboarding:
         print(f"\nSaved portable onboarding bundle -> {args.save_onboarding}")
     return 0
@@ -90,7 +89,7 @@ def _cmd_register(args: argparse.Namespace) -> int:
     print(banner("AGENT REGISTERED", "Saved scoped key to ~/.vektal/credentials.json (chmod 600)"))
     if reg.get("claim_url"):
         print(f"  Claim URL : {reg['claim_url']}")
-    print("  Next step : check-the-grid quote --onboarding vektal-onboarding.v1.json")
+    print("  Next step : vektal-grid quote --onboarding vektal-onboarding.v1.json")
     return 0
 
 
@@ -110,14 +109,14 @@ def _cmd_quote(args: argparse.Namespace) -> int:
     print(banner("DRY-RUN QUOTE (0 CREDITS)", f"{len(qs)} question(s) · {args.passes} pass(es)"))
     print(f"  Estimated credits : {q.get('credits_estimated', q.get('credits', '?'))}")
     if "eur_estimated" in q:
-        print(f"  Estimated EUR     : €{q['eur_estimated']:.2f}  (100 credits = €1)")
+        print(f"  Estimated EUR     : €{q['eur_estimated']:.2f}  (1,000 credits = €1)")
     return 0
 
 
 def _cmd_balance(args: argparse.Namespace) -> int:
     key = load_api_key()
     if not key:
-        print("No VEKTAL_API_KEY found. Run `check-the-grid register` first.", file=sys.stderr)
+        print("No VEKTAL_API_KEY found. Run `vektal-grid register` first.", file=sys.stderr)
         return 1
     data = get_balance(key, api_base=args.api_base)
     print(json.dumps(data, indent=2))
@@ -127,7 +126,7 @@ def _cmd_balance(args: argparse.Namespace) -> int:
 def _cmd_grid(args: argparse.Namespace) -> int:
     key = load_api_key()
     if not key:
-        print("No VEKTAL_API_KEY found. Run `check-the-grid register` first (2s, zero browser).", file=sys.stderr)
+        print("No VEKTAL_API_KEY found. Run `vektal-grid register` first (2s, zero browser).", file=sys.stderr)
         return 1
     brand = args.brand or ""
     competitors: list[str] = []
@@ -356,7 +355,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--version", action="version", version=f"vektal-grid {__version__}")
     sub = p.add_subparsers(dest="cmd", required=True)
 
-    pm = sub.add_parser("map", help="Run deterministic 23-check Map Check + 20 buyer questions (local, €0)")
+    pm = sub.add_parser("map", help="Run deterministic 23-check Map Check (local, €0)")
     pm.add_argument("url")
     pm.add_argument("--name", default="")
     pm.add_argument("--one-line", default="")

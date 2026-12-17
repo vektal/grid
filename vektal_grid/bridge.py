@@ -136,13 +136,13 @@ def get_balance(api_key: str, api_base: str = DEFAULT_API_BASE) -> dict[str, Any
 
 
 def estimate_local_quote(questions: int, passes: int = 1, credits_per_query: int = 10) -> dict[str, Any]:
-    """Deterministic fallback quote matching D-196 (100 credits = 1 EUR, 10 credits/7-engine pass)."""
+    """Deterministic fallback quote matching D-336/D-196 (1,000 credits = 1 EUR; 2 credits cached, 10 standard, 25 frontier, 80 five-engine bundle)."""
     total_credits = max(1, questions) * max(1, passes) * credits_per_query
     return {
         "questions": questions,
         "passes": passes,
         "credits_estimated": total_credits,
-        "eur_estimated": round(total_credits / CREDITS_PER_EUR, 2),
+        "eur_estimated": round(total_credits / 1000.0, 2),
         "basis": "local_estimate_d196",
     }
 
