@@ -13,7 +13,16 @@ Works identically across **Pi**, **Claude Code**, **Codex**, **Gemini**, **ChatG
 | Tool / Skill | What it does | Cost | Account needed? |
 |---|---|---|---|
 | **`check-the-map`** (`skills/check-the-map`) | 23 deterministic local checks (Crawl · Data/Entity · Answer Readiness), 60s mini-onboarding, optional in-memory Google Search Console export drop-in, 20 diverse buyer questions across 6 intent styles, portable `vektal-onboarding.v1.json` | **€0 (100% local)** | No |
-| **`check-the-grid`** (`skills/check-the-grid`) | Live multi-engine AI citation checks via [Vektal Grid API](https://docs.vektal.systems), terminal ASCII Grid, `--save-state` / `--diff`, dry-run `/v1/quote`, `Idempotency-Key` retries, 20→50/100/200 account import | **100 credits = €1** (`€0.01/credit`) | Browserless (`check-the-grid register`, 2s) |
+| **`check-the-grid`** (`skills/check-the-grid`) | Live multi-engine AI citation checks via [Vektal Grid API](https://docs.vektal.systems), terminal ASCII Grid, `--save-state` / `--diff`, dry-run `/v1/quote`, `Idempotency-Key` retries, 20→50/100/200 account import | **1,000 credits = €1** (`€0.001/credit`) | Free self-serve account (`1,000` trial credits) |
+
+### Grid API pricing
+
+- **1,000 credits = €1** (`€0.001/credit`)
+- **Cached answer** (any engine): 2 credits (`€2 / 1,000`)
+- **Live Standard** (Perplexity, Gemini, Azure/Copilot): 10 credits (`€10 / 1,000`)
+- **Live Frontier** (OpenAI, Claude): 25 credits (`€25 / 1,000`)
+- **Full 5-engine live query**: 80 credits (`€80 / 1,000`)
+- **Free trial:** 1,000 credits via self-serve signup at [console.vektal.systems/dev/start](https://console.vektal.systems/dev/start)
 
 ---
 

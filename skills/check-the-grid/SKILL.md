@@ -12,7 +12,9 @@ metadata: {"openclaw":{"emoji":"📡","requires":{"bins":["python3"]},"homepage"
 Works identically across **Pi**, **Claude Code**, **Codex**, **Gemini**, **ChatGPT**, and **Grokbot**. Zero third-party Python dependencies (`stdlib` only).
 
 ## Core economics & safety rules (always follow)
-- **Unit math:** `100 credits = €1` (`1 credit = €0.01`).
+- **Unit math:** `1,000 credits = €1` (`1 credit = €0.001`).
+- **Per-answer pricing:** cached answer 2 credits (`€2 / 1,000`); live standard (Perplexity, Gemini, Azure/Copilot) 10 credits (`€10 / 1,000`); live frontier (OpenAI, Claude) 25 credits (`€25 / 1,000`); full 5-engine live query 80 credits (`€80 / 1,000`).
+- **Free trial:** 1,000 free credits via self-serve signup at `https://console.vektal.systems/dev/start`.
 - **Always quote before spending:** Call `POST /v1/quote` (free, 0 credits) before executing a multi-question sweep so the user sees the exact credit cost upfront.
 - **Always send `Idempotency-Key`:** Every billable `POST /v1/answer` call MUST include a deterministic `Idempotency-Key` header so network retries never double-bill.
 - **Never expose secrets:** Store keys in `~/.vektal/credentials.json` (`chmod 600`) or `VEKTAL_API_KEY` env var; never print full `vgk_live_` keys in logs or chat.
@@ -20,6 +22,8 @@ Works identically across **Pi**, **Claude Code**, **Codex**, **Gemini**, **ChatG
 ## Exact workflow
 
 ### 1. Check for credentials (or register browserless in 2 seconds)
+Sign up self-serve at `https://console.vektal.systems/dev/start` to get a fresh `vgk_live_...` key together with **1,000 free trial credits** (once per verified address). An agent with no browser can alternatively register itself:
+
 If `VEKTAL_API_KEY` is not set and `~/.vektal/credentials.json` does not exist, run:
 
 ```bash
@@ -58,7 +62,7 @@ python3 -m vektal_grid.cli diff .vektal-grid/run-prev.json .vektal-grid/run-late
 Shows newly gained citations (`+`), lost citations (`-`), and unchanged cells (`=`) across engines at any cadence the user chooses.
 
 ### 5. Handling `402 insufficient_credits` (2-click Stripe top-up)
-If the API returns HTTP `402` (`insufficient_credits`), the error payload includes a pre-authenticated `topup_url` (dynamic EUR packs starting at €5 = 500 credits).
+If the API returns HTTP `402` (`insufficient_credits`), the error payload includes a pre-authenticated `topup_url` (dynamic EUR packs starting at €5 = 5,000 credits at 1,000 credits = €1).
 1. Present the exact `topup_url` to the user in one clear line:
    > *"Credits needed to run live queries. Add credits in 2 clicks here: `<topup_url>`, then reply `continue`."*
 2. Once the user confirms, retry the **exact same command** — the `Idempotency-Key` guarantees zero double-charging.

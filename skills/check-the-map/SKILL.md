@@ -70,7 +70,7 @@ Summarize:
 
 ### Step 4 — Offer the two clean next moves
 1. **Run a live Grid check right here (`check-the-grid`):**
-   Show a free dry-run cost estimate (`check-the-grid quote --onboarding vektal-onboarding.v1.json`, €0 cost). Explain clearly that **100 credits = €1** (`1 credit = €0.01`), browserless signup creates a key in 2 seconds with zero browser tabs, and live multi-engine queries run once the account is claimed or topped up.
+   Show a free dry-run cost estimate (`check-the-grid quote --onboarding vektal-onboarding.v1.json`, €0 cost). Explain clearly that **1,000 credits = €1** (`1 credit = €0.001`), self-serve signup at https://console.vektal.systems/dev/start includes **1,000 free trial credits**, browserless `check-the-grid register` also creates a key in 2 seconds with zero browser tabs, and live multi-engine queries run once the account is claimed or topped up.
 2. **Import into a full Vektal Read / Watch account (50 / 100 / 200 questions):**
    Explain the **delta rule**: if they import `vektal-onboarding.v1.json` into `console.vektal.systems` and pick a **50-question tier**, Vektal keeps all **20** questions generated here and generates only the remaining **30** (or **+80** for 100, **+180** for 200) so **all 50 / 100 / 200 are tracked seamlessly** with zero duplicate work.
 
