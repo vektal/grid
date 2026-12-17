@@ -13,7 +13,7 @@ Works identically across **Pi**, **Claude Code**, **Codex**, **Gemini**, **ChatG
 | Tool / Skill | What it does | Cost | Account needed? |
 |---|---|---|---|
 | **`check-the-map`** (`skills/check-the-map`) | 23 deterministic local checks (Crawl · Data/Entity · Answer Readiness), 60s mini-onboarding, optional in-memory Google Search Console export drop-in, 20 diverse buyer questions across 6 intent styles, portable `vektal-onboarding.v1.json` | **€0 (100% local)** | No |
-| **`buyer-question-bullseye`** (`skills/buyer-question-bullseye`) | Free deterministic 50 / 100 / 200 buyer prompts with Research / Compare options / Take action focus, informational/commercial/transactional intent, non-branded/branded mix and 5 commercial-intent rings across DE / AT / CH / EN | **€0 (100% local)** | No |
+| **`buyer-question-bullseye`** (`skills/buyer-question-bullseye`) | AI-native 50 / 100 / 200 buyer-question workflow: deterministic quota skeleton (`--skeleton`), host-AI authored questions, invariant validator (`--validate`) and a prioritized Page Action Plan across DE / AT / CH / EN | **€0 (100% local)** | No |
 | **`check-the-grid`** (`skills/check-the-grid`) | Live multi-engine AI citation checks via [Vektal Grid API](https://docs.vektal.systems), terminal ASCII Grid, `--save-state` / `--diff`, dry-run `/v1/quote`, `Idempotency-Key` retries, 20→50/100/200 account import | **100 credits = €1** (`€0.01/credit`) | Browserless (`check-the-grid register`, 2s) |
 
 ---
@@ -36,7 +36,8 @@ Or run the interactive Vektal-branded mini-onboarding (with optional local GSC `
 python3 -m vektal_grid.cli onboard https://your-site.com
 ```
 
-Generate a 50-question Buyer-Question Bullseye prompt set (local, €0):
+Generate a 50-slot Buyer-Question Bullseye skeleton (local, €0), author every question as a
+real buyer, then validate the invariants:
 
 ```bash
 python3 -m vektal_grid.cli bullseye \
@@ -45,7 +46,10 @@ python3 -m vektal_grid.cli bullseye \
   --who-buys "online shop owners and agencies" \
   --competitors "Competitor A,Competitor B" \
   --count 50 \
-  --out buyer-bullseye-prompts.md
+  --skeleton \
+  --out buyer-bullseye-skeleton.md
+
+python3 -m vektal_grid.cli bullseye --validate buyer-bullseye-prompts.md
 ```
 
 Install editable CLI commands (`vektal-grid`, `check-the-map`, `check-the-grid`, `check-the-bullseye`):
@@ -73,9 +77,11 @@ Works with **OpenClaw / Clawdbot**, **Claude Code**, **Pi**, **Hermes**, **Curso
 
 ## Buyer-Question Bullseye (50 / 100 / 200 prompts, DE/AT/CH/EN)
 
-`buyer-question-bullseye` turns a brand, what it sells, who buys and optional competitors into a
-balanced, deterministic buyer-prompt set. It uses the same three focus presets the 2026-12-17
-Peec AI teardown found effective:
+`buyer-question-bullseye` is an AI-native workflow: the CLI owns the deterministic quota skeleton
+(`--skeleton`) and the invariant validator (`--validate`); the host AI running the skill writes every
+question in a real buyer's voice and turns the validated set into a prioritized **Page Action Plan**
+(which pages to edit or create, mapped to exact `bq_xxx` questions). It uses the same three focus
+presets the 2026-12-17 Peec AI teardown found effective:
 
 | Focus | Non-branded / Branded | Informational / Commercial / Transactional |
 |---|---|---|
@@ -86,7 +92,10 @@ Peec AI teardown found effective:
 Every prompt is tagged with its language (`de` / `en`), market (`AT` / `DE` / `CH` / `EN`),
 focus, intent, commercial ring (`exact_offer`, `category_region`, `comparison`,
 `problem_use_case`, `buying_guide`), branding and persona. Output is Markdown or
-`vektal.bullseye.v1` JSON via `--json`.
+`vektal.bullseye.v1` JSON via `--json`. `--validate <file>` checks row count, metadata against the
+quota skeleton, branded/non-branded brand presence, duplicate/robotic slot-fill tells, repeated
+opening stems, comparison competitors and market tokens, returning `vektal.bullseye.validate.v1`
+(exit 0 valid, 1 invalid).
 
 ---
 

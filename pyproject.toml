@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "vektal-grid"
-version = "0.2.0"
-description = "Deterministic AEO/GEO site-readiness checker (check-the-map), live 7-engine AI citation CLI/skill (check-the-grid) and free Buyer-Question Bullseye prompt generator by Vektal."
+version = "0.3.0"
+description = "Deterministic AEO/GEO site-readiness checker (check-the-map), live 7-engine AI citation CLI/skill (check-the-grid) and AI-native Buyer-Question Bullseye workflow (--skeleton, --validate, Page Action Plan) by Vektal."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"

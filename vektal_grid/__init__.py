@@ -1,6 +1,6 @@
 """vektal-grid — deterministic AEO/GEO Map Check + live 7-engine Grid API CLI & skill."""
 
-__version__ = "0.2.0"
+__version__ = "0.3.0"
 
 MAP_REPORT_SCHEMA = "vektal.map_report.v1"
 ONBOARDING_SCHEMA = "vektal.onboarding.v1"

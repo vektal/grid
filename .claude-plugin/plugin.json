@@ -1,6 +1,6 @@
 {
   "name": "vektal-grid",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Deterministic AEO/GEO site-readiness checker (check-the-map), live 7-engine AI citation check (check-the-grid) and free Buyer-Question Bullseye (50/100/200 DE/AT/CH/EN buyer prompts).",
   "author": {
     "name": "Vektal",

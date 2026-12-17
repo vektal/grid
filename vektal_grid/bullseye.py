@@ -15,6 +15,8 @@ teardown (Research 50/40/10, Compare options 25/50/25, Take action 25/25/50).
 
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
 from typing import Mapping, Sequence
 
@@ -58,6 +60,51 @@ RUNG_LABELS = {
 PERSONAS = {
     "de": ("Onlineshop-Betreiber", "Agentur-Strategin", "SEO-Profi", "Entwickler"),
     "en": ("online shop owner", "agency strategist", "SEO professional", "developer"),
+}
+
+VALIDATE_SCHEMA = "vektal.bullseye.validate.v1"
+
+# Robotic slot-fill tells the human-authoring skill bans. Kept as exact phrase checks so a
+# generated-template set cannot pass validation as an authored one.
+BANNED_PHRASES = (
+    "online right now",
+    "what are the steps",
+    "best option for",
+    "welche schritte gehören dazu",
+)
+
+# Tokens that prove a category_region row actually names its market (city/region names count).
+MARKET_TOKENS = {
+    "AT": (
+        "österreich", "austria", "wien", "tirol", "graz", "linz", "salzburg",
+        "klagenfurt", "innsbruck", "vorarlberg", "oberösterreich",
+        "niederösterreich", "steiermark", "kärnten", "burgenland",
+    ),
+    "DE": (
+        "deutschland", "germany", "berlin", "münchen", "munich", "hamburg",
+        "köln", "cologne", "frankfurt", "stuttgart", "düsseldorf", "leipzig",
+        "dresden", "hannover", "nürnberg", "bremen",
+    ),
+    "CH": (
+        "schweiz", "switzerland", "zürich", "zurich", "basel", "bern", "genf",
+        "geneva", "luzern", "lucerne", "lausanne", "st. gallen", "st gallen",
+        "winterthur", "wallis", "graubünden",
+    ),
+    "EN": (
+        "dach", "austria", "germany", "switzerland", "german-speaking",
+        "europe", "österreich", "deutschland", "schweiz",
+    ),
+}
+_META_FIELDS = ("id", "language", "market", "focus", "intent", "rung", "branding", "persona")
+_COMPARISON_MARKER = re.compile(
+    r"(?:\bvs\.?|\bversus\b|\bim\s+vergleich\s+zu\b|\balternative\s+zu\b"
+    r"|\bcompared\s+(?:with|to)\b|\balternative\s+to\b|\bagainst\b)"
+    r"\s+([A-ZÄÖÜ][\w&.-]*(?:\s+[A-ZÄÖÜ][\w&.-]*){0,3})"
+)
+_COMPARISON_STOPWORDS = {
+    "welche", "which", "what", "how", "why", "when", "where", "who",
+    "der", "die", "das", "eine", "einen", "einem", "einer", "ein", "dem", "den", "des",
+    "andere", "anderen", "anderer", "the", "a", "an", "this", "that", "these", "those",
 }
 
 # 5 natural question frames per (language, rung, intent). {subject} is the offer (or the
@@ -418,8 +465,14 @@ def generate_buyer_bullseye(
     offer_en: str = "",
     who_buys_de: str = "",
     who_buys_en: str = "",
+    skeleton: bool = False,
 ) -> dict:
-    """Generate `count` (50, 100 or 200) deterministic buyer prompts."""
+    """Generate `count` (50, 100 or 200) deterministic buyer prompts.
+
+    With ``skeleton=True`` the quota matrix (every metadata field) is emitted with an empty
+    ``question`` cell; the host AI authors real buyer questions into those slots and then
+    validates the file with :func:`validate_bullseye`.
+    """
     if count not in PLAN_TIERS:
         raise ValueError(f"count must be one of {PLAN_TIERS}, got {count}")
     focus_mode = _normalise_focus(focus)
@@ -479,44 +532,45 @@ def generate_buyer_bullseye(
         frames = _FRAMES[lang][rung][intent]
         start = bucket_seen.get(key, 0)
         text = ""
-        chosen_index = start
-        for attempt in range(len(frames) * 2):
-            chosen_index = (start + attempt) % len(frames)
-            candidate = frames[chosen_index].format(
-                subject=subject,
-                offer=offer_local,
-                brand=brand_c,
-                comp=comp,
-                comp_dat=comp_dat,
-                market=market_local,
-                buyer=buyer_local,
-                persona=slot["persona"],
-            )
-            candidate = _clean(candidate)
-            if candidate.lower() not in seen_questions:
-                text = candidate
-                bucket_seen[key] = chosen_index + 1
-                break
-            if attempt >= len(frames) - 1 and rung == "comparison" and comps:
-                # Vary the competitor before repeating a frame.
-                alt = comps[(comp_index + attempt) % len(comps)]
-                comp = alt
-                comp_dat = alt
-        if not text:
-            # Last-resort deterministic suffix keeps the set duplicate-free.
-            candidate = frames[start % len(frames)].format(
-                subject=subject,
-                offer=offer_local,
-                brand=brand_c,
-                comp=comp,
-                comp_dat=comp_dat,
-                market=market_local,
-                buyer=buyer_local,
-                persona=slot["persona"],
-            )
-            text = f"{_clean(candidate)} ({slot['persona']})"
-            bucket_seen[key] = start + 1
-        seen_questions.add(text.lower())
+        if not skeleton:
+            chosen_index = start
+            for attempt in range(len(frames) * 2):
+                chosen_index = (start + attempt) % len(frames)
+                candidate = frames[chosen_index].format(
+                    subject=subject,
+                    offer=offer_local,
+                    brand=brand_c,
+                    comp=comp,
+                    comp_dat=comp_dat,
+                    market=market_local,
+                    buyer=buyer_local,
+                    persona=slot["persona"],
+                )
+                candidate = _clean(candidate)
+                if candidate.lower() not in seen_questions:
+                    text = candidate
+                    bucket_seen[key] = chosen_index + 1
+                    break
+                if attempt >= len(frames) - 1 and rung == "comparison" and comps:
+                    # Vary the competitor before repeating a frame.
+                    alt = comps[(comp_index + attempt) % len(comps)]
+                    comp = alt
+                    comp_dat = alt
+            if not text:
+                # Last-resort deterministic suffix keeps the set duplicate-free.
+                candidate = frames[start % len(frames)].format(
+                    subject=subject,
+                    offer=offer_local,
+                    brand=brand_c,
+                    comp=comp,
+                    comp_dat=comp_dat,
+                    market=market_local,
+                    buyer=buyer_local,
+                    persona=slot["persona"],
+                )
+                text = f"{_clean(candidate)} ({slot['persona']})"
+                bucket_seen[key] = start + 1
+            seen_questions.add(text.lower())
 
         questions.append(
             {
@@ -543,6 +597,7 @@ def generate_buyer_bullseye(
         "competitors": comps,
         "count": count,
         "focus_mode": focus_mode,
+        "skeleton": bool(skeleton),
         "balance": build_balance(questions),
         "questions": questions,
     }
@@ -601,6 +656,7 @@ def render_bullseye_markdown(result: Mapping, *, date: str = "") -> str:
     """Render the prompt set as a clean Markdown table with its balance summary."""
     qs = result["questions"]
     bal = result["balance"]
+    competitors = ", ".join(result.get("competitors") or []) or "none"
     lines = [
         f"# Buyer-Question Bullseye — {result['brand']}",
         "",
@@ -609,11 +665,14 @@ def render_bullseye_markdown(result: Mapping, *, date: str = "") -> str:
     ]
     if date:
         lines.append(f"**Generated:** {date}")
+    if result.get("skeleton"):
+        lines.append("**Mode:** skeleton — author every question yourself")
     lines += [
         f"**Offer (DE):** {result['offers']['de']}",
         f"**Offer (EN):** {result['offers']['en']}",
         f"**Who buys (DE):** {result['who_buys']['de']}",
         f"**Who buys (EN):** {result['who_buys']['en']}",
+        f"**Competitors:** {competitors}",
         "",
         "## Balance",
         "",
@@ -659,11 +718,21 @@ def render_bullseye_markdown(result: Mapping, *, date: str = "") -> str:
         "",
         "## How to use this set",
         "",
-        "1. Run any prompt through the free door, the Grid API or `check-the-grid`.",
-        "2. Keep the branded rows separate from the non-branded rows when reading the result.",
-        "3. The promise is readable, verifiable, quotable. No prompt here promises a ranking.",
-        "",
     ]
+    if result.get("skeleton"):
+        lines += [
+            "1. Fill every empty `buyer prompt` cell with a real buyer question (host AI writes it).",
+            "2. Keep every metadata column unchanged and validate with `python3 -m vektal_grid.cli bullseye --validate <file>`.",
+            "3. Then run any prompt through the free door, the Grid API or `check-the-grid`.",
+            "",
+        ]
+    else:
+        lines += [
+            "1. Run any prompt through the free door, the Grid API or `check-the-grid`.",
+            "2. Keep the branded rows separate from the non-branded rows when reading the result.",
+            "3. The promise is readable, verifiable, quotable. No prompt here promises a ranking.",
+            "",
+        ]
     return "\n".join(lines)
 
 
@@ -679,3 +748,252 @@ def save_bullseye_json(result: Mapping, path: str | Path) -> Path:
 
 def load_bullseye_json(path: str | Path) -> dict:
     return __import__("json").loads(Path(path).read_text(encoding="utf-8"))
+
+
+def parse_bullseye_markdown(text: str) -> dict:
+    """Parse a Buyer-Question Bullseye Markdown file back into a result dict.
+
+    Reads the header fields and the prompt table rows so ``--validate`` can check an
+    authored Markdown file without a separate JSON copy.
+    """
+    lines = text.splitlines()
+    result: dict = {
+        "schema": BULLSEYE_SCHEMA,
+        "brand": "",
+        "offer": "",
+        "offers": {"de": "", "en": ""},
+        "who_buys": {"de": "", "en": ""},
+        "competitors": [],
+        "count": 0,
+        "focus_mode": "balanced",
+        "questions": [],
+    }
+    for line in lines:
+        if line.startswith("# Buyer-Question Bullseye — ") and not result["brand"]:
+            result["brand"] = line.split("—", 1)[1].strip()
+        elif line.startswith("**Schema:**"):
+            m = re.search(r"\*\*Prompts:\*\*\s*(\d+)", line)
+            if m:
+                result["count"] = int(m.group(1))
+            f = re.search(r"\*\*Focus mode:\*\*\s*([a-zA-Z_-]+)", line)
+            if f:
+                result["focus_mode"] = _normalise_focus(f.group(1))
+        elif line.startswith("**Offer (DE):**"):
+            result["offers"]["de"] = line.split("**", 4)[-1].strip()
+        elif line.startswith("**Offer (EN):**"):
+            result["offers"]["en"] = line.split("**", 4)[-1].strip()
+        elif line.startswith("**Who buys (DE):**"):
+            result["who_buys"]["de"] = line.split("**", 4)[-1].strip()
+        elif line.startswith("**Who buys (EN):**"):
+            result["who_buys"]["en"] = line.split("**", 4)[-1].strip()
+        elif line.startswith("**Competitors:**"):
+            raw = line.split("**", 4)[-1].strip()
+            result["competitors"] = [] if raw.lower() in ("", "none") else [
+                c.strip() for c in raw.split(",") if c.strip()
+            ]
+        elif line.lstrip().startswith("| bq_"):
+            cells = re.split(r"(?<!\\)\|", line.strip().strip("|"))
+            cells = [c.strip().replace("\\|", "|") for c in cells]
+            if len(cells) < 9:
+                continue
+            result["questions"].append(
+                {
+                    "id": cells[0],
+                    "language": cells[1],
+                    "market": cells[2],
+                    "focus": cells[3],
+                    "intent": cells[4],
+                    "rung": cells[5],
+                    "branding": cells[6],
+                    "persona": cells[7],
+                    "question": cells[8],
+                }
+            )
+    result["offer"] = result["offers"]["en"] or result["offers"]["de"]
+    if not result["count"]:
+        result["count"] = len(result["questions"])
+    return result
+
+
+def _mentions(text: str, name: str) -> bool:
+    if not name:
+        return False
+    pattern = r"(?<!\w)" + re.escape(name.lower()) + r"(?!\w)"
+    return re.search(pattern, text.lower()) is not None
+
+
+def _opening_words(text: str, n: int) -> str:
+    words = re.findall(r"[a-zäöüß]+", text.lower())
+    return " ".join(words[:n])
+
+
+def validate_bullseye(
+    result: Mapping,
+    *,
+    brand: str = "",
+    competitors: Sequence[str] = (),
+    expected: Mapping | None = None,
+) -> dict:
+    """Check the invariants of an authored Buyer-Question Bullseye set.
+
+    The validator refuses a slot-filled template passing as a human-authored set: it
+    checks row count and IDs, metadata against the quota skeleton when ``expected`` is
+    supplied, branded/non-branded brand presence, duplicate rows, robotic tells,
+    repeated opening stems, comparison competitors and category_region market tokens.
+    """
+    errors: list[str] = []
+    warnings: list[str] = []
+    questions = list(result.get("questions") or [])
+    brand_c = _clean(brand or result.get("brand") or "")
+    comps = [_clean(c) for c in (competitors or result.get("competitors") or []) if _clean(c)]
+    declared_count = int(result.get("count") or len(questions))
+
+    if result.get("schema") and result.get("schema") != BULLSEYE_SCHEMA:
+        errors.append(f"schema is {result.get('schema')!r}, expected {BULLSEYE_SCHEMA!r}")
+    if declared_count not in PLAN_TIERS:
+        errors.append(f"count {declared_count} is not one of {PLAN_TIERS}")
+    if len(questions) != declared_count:
+        errors.append(f"row count is {len(questions)}, declared count is {declared_count}")
+    if not brand_c:
+        errors.append("brand is empty; cannot check branded/non-branded rules")
+
+    seen_ids: set[str] = set()
+    seen_questions: dict[str, str] = {}
+    competitors_named: set[str] = set()
+    previous_word = ""
+    previous_stem = ""
+    previous_id = ""
+
+    for index, q in enumerate(questions, start=1):
+        qid = str(q.get("id", "")).strip() or f"row {index}"
+        missing = [f for f in (*_META_FIELDS, "question") if f not in q]
+        if missing:
+            errors.append(f"{qid}: missing field(s) {', '.join(missing)}")
+            continue
+        expected_id = f"bq_{index:03d}"
+        if q["id"] != expected_id:
+            errors.append(f"{qid}: id is out of sequence, expected {expected_id}")
+        if q["id"] in seen_ids:
+            errors.append(f"{qid}: duplicate id")
+        seen_ids.add(q["id"])
+
+        text = _clean(str(q.get("question", "")))
+        if not text:
+            errors.append(f"{qid}: question is empty (skeleton row not authored)")
+            continue
+        if "{" in text or "}" in text or "todo" in text.lower() or "tbd" in text.lower():
+            errors.append(f"{qid}: question still contains a placeholder: {text!r}")
+        low = text.lower()
+        for phrase in BANNED_PHRASES:
+            if phrase in low:
+                errors.append(f"{qid}: banned slot-fill phrase {phrase!r}")
+        folded = low
+        if folded in seen_questions:
+            errors.append(f"{qid}: duplicate question of {seen_questions[folded]}")
+        else:
+            seen_questions[folded] = qid
+
+        branding = q["branding"]
+        if branding == "non_branded":
+            if brand_c and _mentions(text, brand_c):
+                errors.append(f"{qid}: non_branded question contains the brand {brand_c!r}")
+        elif branding == "branded":
+            if brand_c and not _mentions(text, brand_c):
+                errors.append(f"{qid}: branded question does not contain the brand {brand_c!r}")
+        else:
+            errors.append(f"{qid}: unknown branding {branding!r}")
+
+        if q["rung"] == "comparison":
+            if comps:
+                mentioned = [c for c in comps if _mentions(text, c)]
+                if not mentioned:
+                    errors.append(
+                        f"{qid}: comparison row names none of the supplied competitors {comps}"
+                    )
+                for c in mentioned:
+                    competitors_named.add(c)
+            for match in _COMPARISON_MARKER.finditer(text):
+                target = match.group(1).strip()
+                first = target.split()[0].strip(".,:;").lower() if target.split() else ""
+                if first in _COMPARISON_STOPWORDS:
+                    continue
+                if brand_c and _mentions(target, brand_c):
+                    continue
+                if any(_mentions(target, c) or _mentions(c, target) for c in comps):
+                    continue
+                if comps:
+                    errors.append(
+                        f"{qid}: comparison names {target!r}, which is not in the supplied "
+                        f"competitor list {comps}"
+                    )
+
+        if q["rung"] == "category_region":
+            tokens = MARKET_TOKENS.get(q["market"], MARKET_TOKENS["EN"])
+            if not any(token.lower() in low for token in tokens):
+                warnings.append(
+                    f"{qid}: category_region row for {q['market']} names no market token"
+                )
+
+        word = _opening_words(text, 1)
+        stem = _opening_words(text, 2)
+        if stem and stem == previous_stem:
+            errors.append(
+                f"{qid}: repeated opening stem {stem!r} after {previous_id} (robotic slot-fill tell)"
+            )
+        elif word and word == previous_word:
+            warnings.append(f"{qid}: same opening word {word!r} as {previous_id}")
+        previous_word = word
+        previous_stem = stem
+        previous_id = qid
+
+    if expected is not None:
+        exp_qs = list(expected.get("questions") or [])
+        if len(exp_qs) != len(questions):
+            errors.append(
+                f"metadata check unavailable: expected skeleton has {len(exp_qs)} rows, file has {len(questions)}"
+            )
+        for i, (exp, got) in enumerate(zip(exp_qs, questions), start=1):
+            for field in _META_FIELDS:
+                if exp.get(field) != got.get(field):
+                    errors.append(
+                        f"row {i} ({got.get('id', '?')}): metadata {field} changed from "
+                        f"{exp.get(field)!r} to {got.get(field)!r}"
+                    )
+            if sum(1 for e in errors if e.startswith(f"row {i} ")) >= 3:
+                # one row can drift on several metadata fields; the report is already clear
+                pass
+
+    complete = [q for q in questions if all(f in q for f in (*_META_FIELDS, "question"))]
+    balance = build_balance(complete)
+    if result.get("balance") and result["balance"] != balance:
+        errors.append("declared balance does not match the computed counts of the questions")
+    if expected is not None:
+        exp_balance = expected.get("balance")
+        if exp_balance is not None and balance != exp_balance:
+            errors.append("question metadata balance differs from the quota skeleton balance")
+
+    return {
+        "schema": VALIDATE_SCHEMA,
+        "valid": not errors,
+        "count": len(questions),
+        "errors": errors,
+        "warnings": warnings,
+        "competitors_named": sorted(competitors_named),
+        "balance": balance,
+    }
+
+
+def render_validation_report(report: Mapping) -> str:
+    """Render a validator report as compact human-readable text."""
+    status = "VALID" if report.get("valid") else "INVALID"
+    lines = [
+        f"{status} · {report['count']} row(s) · "
+        f"{len(report['errors'])} error(s) · {len(report['warnings'])} warning(s)"
+    ]
+    if report.get("competitors_named"):
+        lines.append("competitors named: " + ", ".join(report["competitors_named"]))
+    for err in report.get("errors", []):
+        lines.append(f"ERROR   {err}")
+    for warn in report.get("warnings", []):
+        lines.append(f"WARNING {warn}")
+    return "\n".join(lines) + "\n"

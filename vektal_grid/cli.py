@@ -29,7 +29,10 @@ from .onboarding import (
 from .bullseye import (
     PLAN_TIERS as BULLSEYE_TIERS,
     generate_buyer_bullseye,
+    parse_bullseye_markdown,
     render_bullseye_markdown,
+    render_validation_report,
+    validate_bullseye,
 )
 from .questions import compute_tier_delta
 from .tui import banner, render_ascii_grid, render_map_summary, render_questions, section
@@ -237,6 +240,73 @@ def _cmd_import_preview(args: argparse.Namespace) -> int:
 
 
 def _cmd_bullseye(args: argparse.Namespace) -> int:
+    if args.validate:
+        if args.skeleton:
+            print("bullseye: --skeleton and --validate cannot be combined", file=sys.stderr)
+            return 2
+        path = Path(args.validate)
+        if not path.is_file():
+            print(f"bullseye: file not found: {path}", file=sys.stderr)
+            return 2
+        raw = path.read_text(encoding="utf-8")
+        if path.suffix.lower() == ".json" or raw.lstrip().startswith("{"):
+            result = json.loads(raw)
+        else:
+            result = parse_bullseye_markdown(raw)
+        brand = args.brand or result.get("brand", "")
+        offers = result.get("offers") or {}
+        buyers = result.get("who_buys") or {}
+        offer = args.offer or result.get("offer", "") or offers.get("en") or offers.get("de") or ""
+        offer_de = args.offer_de or offers.get("de") or offer
+        offer_en = args.offer_en or offers.get("en") or offer
+        who_buys = args.who_buys or buyers.get("en") or buyers.get("de") or ""
+        who_buys_de = args.who_buys_de or buyers.get("de") or who_buys
+        who_buys_en = args.who_buys_en or buyers.get("en") or who_buys
+        competitors = [c.strip() for c in (args.competitors or "").split(",") if c.strip()]
+        if not competitors:
+            competitors = list(result.get("competitors") or [])
+        count = args.count or int(result.get("count") or len(result.get("questions") or []))
+        focus = args.focus or str(result.get("focus_mode") or "balanced")
+        if args.language != "both":
+            languages = (args.language,)
+        else:
+            present = [q.get("language") for q in result.get("questions") or []]
+            if present and "de" not in present:
+                languages = ("en",)
+            elif present and "en" not in present:
+                languages = ("de",)
+            else:
+                languages = ("de", "en")
+        try:
+            expected = generate_buyer_bullseye(
+                brand=brand,
+                offer=offer,
+                who_buys=who_buys,
+                competitors=competitors,
+                count=count,
+                focus=focus,
+                languages=languages,
+                offer_de=offer_de,
+                offer_en=offer_en,
+                who_buys_de=who_buys_de,
+                who_buys_en=who_buys_en,
+                skeleton=True,
+            )
+        except ValueError as exc:
+            print(f"bullseye: {exc}", file=sys.stderr)
+            return 2
+        report = validate_bullseye(
+            result,
+            brand=brand,
+            competitors=competitors,
+            expected=expected,
+        )
+        if args.json:
+            print(json.dumps(report, indent=2, ensure_ascii=False))
+        else:
+            print(render_validation_report(report), end="")
+        return 0 if report["valid"] else 1
+
     brand = args.brand
     offer = args.offer
     who_buys = args.who_buys
@@ -250,19 +320,26 @@ def _cmd_bullseye(args: argparse.Namespace) -> int:
         if not competitors:
             competitors = shop.get("competitors", [])
     languages = ("de", "en") if args.language == "both" else (args.language,)
-    result = generate_buyer_bullseye(
-        brand=brand,
-        offer=offer,
-        who_buys=who_buys,
-        competitors=competitors,
-        count=args.count,
-        focus=args.focus,
-        languages=languages,
-        offer_de=args.offer_de,
-        offer_en=args.offer_en,
-        who_buys_de=args.who_buys_de,
-        who_buys_en=args.who_buys_en,
-    )
+    count = args.count or 50
+    focus = args.focus or "balanced"
+    try:
+        result = generate_buyer_bullseye(
+            brand=brand,
+            offer=offer,
+            who_buys=who_buys,
+            competitors=competitors,
+            count=count,
+            focus=focus,
+            languages=languages,
+            offer_de=args.offer_de,
+            offer_en=args.offer_en,
+            who_buys_de=args.who_buys_de,
+            who_buys_en=args.who_buys_en,
+            skeleton=args.skeleton,
+        )
+    except ValueError as exc:
+        print(f"bullseye: {exc}", file=sys.stderr)
+        return 2
     if args.json:
         text = json.dumps(result, indent=2, ensure_ascii=False) + "\n"
     else:
@@ -356,11 +433,13 @@ def build_parser() -> argparse.ArgumentParser:
     pbe.add_argument("--who-buys-de", default="", help="German buyer phrase (optional)")
     pbe.add_argument("--who-buys-en", default="", help="English buyer phrase (optional)")
     pbe.add_argument("--competitors", default="", help="Comma-separated competitors")
-    pbe.add_argument("--count", type=int, choices=BULLSEYE_TIERS, default=50)
-    pbe.add_argument("--focus", default="balanced", help="balanced | research | compare | take-action")
+    pbe.add_argument("--count", type=int, choices=BULLSEYE_TIERS, default=None, help="50 | 100 | 200 (default 50)")
+    pbe.add_argument("--focus", default=None, help="balanced | research | compare | take-action (default balanced)")
     pbe.add_argument("--language", choices=("both", "de", "en"), default="both")
     pbe.add_argument("--out", default="", help="Write the Markdown or JSON output to this path")
     pbe.add_argument("--date", default="", help="Optional date line for the Markdown output")
+    pbe.add_argument("--skeleton", action="store_true", help="Emit only the quota slot matrix with empty question cells")
+    pbe.add_argument("--validate", default="", metavar="FILE", help="Validate an authored .md or .json Bullseye set")
     pbe.add_argument("--json", action="store_true")
     pbe.set_defaults(func=_cmd_bullseye)
 

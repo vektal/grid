@@ -14,8 +14,11 @@ from vektal_grid.bullseye import (
     INTENTS,
     PLAN_TIERS,
     RUNGS,
+    VALIDATE_SCHEMA,
     generate_buyer_bullseye,
+    parse_bullseye_markdown,
     render_bullseye_markdown,
+    validate_bullseye,
 )
 from vektal_grid.gsc import parse_gsc_export
 from vektal_grid.map_check import evaluate_map_from_snapshot
@@ -253,6 +256,174 @@ class TestBullseye(unittest.TestCase):
             self.assertEqual(rc, 0)
             text = out.read_text(encoding="utf-8")
             self.assertEqual(text.count("| bq_"), 50)
+
+
+class TestBullseyeSkeletonAndValidate(unittest.TestCase):
+    PROFILE = dict(
+        brand="Vektal",
+        offer="AI visibility read",
+        offer_de="KI-Sichtbarkeitsanalyse",
+        offer_en="AI visibility read",
+        who_buys="online shop owners and agencies",
+        who_buys_de="Onlineshop-Betreiber und Agenturen",
+        who_buys_en="online shop owners and agencies",
+        competitors=["Peec AI", "Otterly", "Profound", "Promptwatch"],
+        count=50,
+        focus="balanced",
+    )
+
+    def _authored(self) -> dict:
+        res = generate_buyer_bullseye(**self.PROFILE, skeleton=True)
+        market_token = {"AT": "Österreich", "DE": "Deutschland", "CH": "Schweiz", "EN": "DACH"}
+        for i, q in enumerate(res["questions"]):
+            stem = chr(97 + i // 26) + chr(97 + i % 26)
+            parts = [stem]
+            if q["branding"] == "branded":
+                parts.append("Vektal")
+            if q["rung"] == "comparison":
+                parts.append("Peec AI")
+            if q["rung"] == "category_region":
+                parts.append(market_token[q["market"]])
+            parts.append(f"buyer question {i + 1}?")
+            q["question"] = " ".join(parts)
+        return res
+
+    def test_skeleton_has_empty_question_cells_and_identical_metadata(self) -> None:
+        skel = generate_buyer_bullseye(**self.PROFILE, skeleton=True)
+        full = generate_buyer_bullseye(**self.PROFILE)
+        self.assertTrue(skel["skeleton"])
+        self.assertFalse(full["skeleton"])
+        self.assertEqual(len(skel["questions"]), 50)
+        self.assertTrue(all(q["question"] == "" for q in skel["questions"]))
+        for s_row, f_row in zip(skel["questions"], full["questions"]):
+            for field in ("id", "language", "market", "focus", "intent", "rung", "branding", "persona"):
+                self.assertEqual(s_row[field], f_row[field])
+        md = render_bullseye_markdown(skel, date="2026-12-17")
+        self.assertIn("**Mode:** skeleton", md)
+        self.assertIn("| bq_001 |", md)
+        self.assertEqual(md.count("| bq_"), 50)
+        parsed = parse_bullseye_markdown(md)
+        self.assertEqual(len(parsed["questions"]), 50)
+        self.assertTrue(all(q["question"] == "" for q in parsed["questions"]))
+
+    def test_validate_accepts_authored_set_and_refuses_template_tells(self) -> None:
+        authored = self._authored()
+        expected = generate_buyer_bullseye(**self.PROFILE, skeleton=True)
+        report = validate_bullseye(
+            authored, brand="Vektal", competitors=self.PROFILE["competitors"], expected=expected
+        )
+        self.assertEqual(report["schema"], VALIDATE_SCHEMA)
+        self.assertTrue(report["valid"], report["errors"])
+        self.assertEqual(report["errors"], [])
+        # The raw string-template generator still trips the robotic-tell gate.
+        template = generate_buyer_bullseye(**self.PROFILE)
+        template_report = validate_bullseye(
+            template, brand="Vektal", competitors=self.PROFILE["competitors"], expected=expected
+        )
+        self.assertFalse(template_report["valid"])
+        self.assertTrue(any("banned slot-fill" in e for e in template_report["errors"]))
+
+    def test_validate_catches_brand_metadata_and_comparison_defects(self) -> None:
+        expected = generate_buyer_bullseye(**self.PROFILE, skeleton=True)
+        cases = []
+        leak = self._authored()
+        nb = next(q for q in leak["questions"] if q["branding"] == "non_branded")
+        nb["question"] = "Does Vektal " + nb["question"]
+        cases.append(("brand leak", leak, "contains the brand"))
+        missing = self._authored()
+        br = next(q for q in missing["questions"] if q["branding"] == "branded")
+        br["question"] = br["question"].replace("Vektal ", "")
+        cases.append(("branded missing", missing, "does not contain the brand"))
+        drift = self._authored()
+        drift["questions"][3]["market"] = "DE"
+        cases.append(("metadata drift", drift, "metadata market changed"))
+        dup = self._authored()
+        dup["questions"][1]["question"] = dup["questions"][0]["question"]
+        cases.append(("duplicate", dup, "duplicate question"))
+        comp = self._authored()
+        c = next(q for q in comp["questions"] if q["rung"] == "comparison")
+        c["question"] = c["question"].replace("Peec AI ", "").replace("Vektal ", "")
+        if c["branding"] == "branded":
+            c["question"] = c["question"] + " Vektal"
+        cases.append(("comparison missing", comp, "names none of the supplied competitors"))
+        empty = self._authored()
+        empty["questions"][5]["question"] = ""
+        cases.append(("empty", empty, "question is empty"))
+        for name, res, needle in cases:
+            report = validate_bullseye(
+                res, brand="Vektal", competitors=self.PROFILE["competitors"], expected=expected
+            )
+            self.assertFalse(report["valid"], name)
+            self.assertTrue(any(needle in e for e in report["errors"]), (name, report["errors"]))
+
+    def test_cli_skeleton_and_validate_roundtrip_markdown_and_json(self) -> None:
+        from vektal_grid import cli
+        import contextlib
+        import json
+        import io
+        with tempfile.TemporaryDirectory() as td:
+            skel_md = Path(td) / "skeleton.md"
+            sink = io.StringIO()
+            with contextlib.redirect_stdout(sink):
+                rc = cli.main([
+                    "bullseye", "--brand", "Vektal", "--offer", "AI visibility read",
+                    "--offer-de", "KI-Sichtbarkeitsanalyse", "--offer-en", "AI visibility read",
+                    "--who-buys", "online shop owners and agencies",
+                    "--who-buys-de", "Onlineshop-Betreiber und Agenturen",
+                    "--competitors", "Peec AI,Otterly", "--count", "50",
+                    "--skeleton", "--out", str(skel_md),
+                ])
+            self.assertEqual(rc, 0)
+            text = skel_md.read_text(encoding="utf-8")
+            self.assertEqual(text.count("| bq_"), 50)
+            parsed = parse_bullseye_markdown(text)
+            authored = self._authored()
+            # Author the CLI skeleton rows using the same slot metadata.
+            rows = []
+            for q, skel in zip(authored["questions"], parsed["questions"]):
+                self.assertEqual(q["id"], skel["id"])
+                q["question"] = q["question"]
+            good_md = Path(td) / "good.md"
+            with contextlib.redirect_stdout(io.StringIO()):
+                rc = cli.main([
+                    "bullseye", "--brand", "Vektal", "--offer", "AI visibility read",
+                    "--offer-de", "KI-Sichtbarkeitsanalyse", "--offer-en", "AI visibility read",
+                    "--who-buys", "online shop owners and agencies",
+                    "--who-buys-de", "Onlineshop-Betreiber und Agenturen",
+                    "--competitors", "Peec AI,Otterly", "--count", "50",
+                    "--out", str(good_md),
+                ])
+            self.assertEqual(rc, 0)
+            # Validate the skeleton -> must fail (empty questions).
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = cli.main(["bullseye", "--validate", str(skel_md)])
+            self.assertEqual(rc, 1)
+            self.assertIn("INVALID", out.getvalue())
+            # Validate a JSON-authored file built from our helper profile.
+            good_json = Path(td) / "good.json"
+            good_json.write_text(json.dumps(authored), encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = cli.main(["bullseye", "--validate", str(good_json)])
+            self.assertEqual(rc, 0, out.getvalue())
+            self.assertIn("VALID", out.getvalue())
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = cli.main(["bullseye", "--validate", str(good_json), "--json"])
+            self.assertEqual(rc, 0)
+            self.assertTrue(json.loads(out.getvalue())["valid"])
+            # Validate the same authored set as Markdown (header + table round trip).
+            authored["skeleton"] = False
+            good_md_authored = Path(td) / "authored.md"
+            good_md_authored.write_text(
+                render_bullseye_markdown(authored, date="2026-12-17"), encoding="utf-8"
+            )
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                rc = cli.main(["bullseye", "--validate", str(good_md_authored)])
+            self.assertEqual(rc, 0, out.getvalue())
+            self.assertIn("VALID", out.getvalue())
 
 
 if __name__ == "__main__":
